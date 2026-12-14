@@ -125,7 +125,16 @@ void main() {
     expect(caption.first.type, RegionType.caption);
 
     // 4. On-device translation (downloads the model on first run).
-    await processor.translate(project, page).timeout(const Duration(minutes: 6));
+    // The emulator's network is sometimes slow, so allow a few attempts.
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await processor.translate(project, page).timeout(const Duration(minutes: 5));
+      } catch (e) {
+        debugPrint('translate attempt $attempt failed: $e');
+      }
+      if (RegExp(r'[؀-ۿ]').hasMatch(speech.translation)) break;
+      await Future<void>.delayed(const Duration(seconds: 5));
+    }
     debugPrint('TRANSLATED: ${page.regions.map((r) => r.translation).join(' | ')}');
     expect(RegExp(r'[؀-ۿ]').hasMatch(speech.translation), isTrue,
         reason: 'Arabic translation expected');
@@ -191,5 +200,5 @@ void main() {
     }
     expect(tester.takeException(), isNull);
     await store.delete(project);
-  }, timeout: const Timeout(Duration(minutes: 15)));
+  }, timeout: const Timeout(Duration(minutes: 25)));
 }

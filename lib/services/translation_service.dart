@@ -228,11 +228,23 @@ class MlKitTranslationProvider extends TranslationProvider {
     return en && ar;
   }
 
-  static Future<bool> downloadModel() async {
-    await _manager.downloadModel(TranslateLanguage.english.bcpCode,
-        isWifiRequired: false);
-    return _manager.downloadModel(TranslateLanguage.arabic.bcpCode,
-        isWifiRequired: false);
+  /// Downloads the English and Arabic models. A slow or dropped connection
+  /// must not freeze the app, so each step is bounded; ML Kit keeps any
+  /// partial download and the next attempt continues from there.
+  static Future<bool> downloadModel(
+      {Duration timeout = const Duration(minutes: 4)}) async {
+    try {
+      final en = await _manager
+          .downloadModel(TranslateLanguage.english.bcpCode, isWifiRequired: false)
+          .timeout(timeout);
+      final ar = await _manager
+          .downloadModel(TranslateLanguage.arabic.bcpCode, isWifiRequired: false)
+          .timeout(timeout);
+      return en && ar;
+    } on TimeoutException {
+      throw TranslationException(
+          'Downloading the Arabic translation model is taking too long. Check the internet connection and try again.');
+    }
   }
 
   static Future<bool> deleteModel() =>
@@ -265,7 +277,14 @@ class MlKitTranslationProvider extends TranslationProvider {
           restore[token] = g.target;
         }
       }
-      var tr = await _translator!.translateText(text);
+      String tr;
+      try {
+        tr = await _translator!
+            .translateText(text)
+            .timeout(const Duration(seconds: 60));
+      } on TimeoutException {
+        throw TranslationException('On-device translation did not respond. Please try again.');
+      }
       restore.forEach((token, target) {
         tr = tr.replaceAll(RegExp(token, caseSensitive: false), target);
       });

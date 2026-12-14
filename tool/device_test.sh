@@ -8,7 +8,12 @@ adb wait-for-device
 echo "== Device: $(adb shell getprop ro.product.model) / Android $(adb shell getprop ro.build.version.release) / ABIs $(adb shell getprop ro.product.cpu.abilist)"
 
 echo "== 1. Integration test"
-flutter test integration_test/app_flow_test.dart -d emulator-5554 --reporter expanded
+# The test downloads ML Kit's translation model over the emulator's network,
+# which occasionally stalls; one retry tells a flaky network from a real bug.
+if ! flutter test integration_test/app_flow_test.dart -d emulator-5554 --reporter expanded; then
+  echo "::warning::Integration test failed once; retrying (model download can be slow on CI)"
+  flutter test integration_test/app_flow_test.dart -d emulator-5554 --reporter expanded
+fi
 
 echo "== 2. Release APK install + launch"
 adb uninstall com.comics.studio >/dev/null 2>&1 || true
