@@ -32,7 +32,7 @@ Future<int?> pickColor(BuildContext context, int current) {
                     color: Color(c),
                     shape: BoxShape.circle,
                     border: Border.all(
-                        color: c == current ? AppColors.accent2 : Colors.white24,
+                        color: c == current ? AppColors.accent2 : AppColors.border,
                         width: c == current ? 3 : 1),
                   ),
                 ),

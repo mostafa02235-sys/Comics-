@@ -125,6 +125,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
        child: ListView(
         padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + kToolbarHeight, bottom: 40),
         children: [
+          _section(icon: Icons.contrast_rounded, context.tr('appearance'), [
+            Text(context.tr('theme')),
+            const SizedBox(height: 6),
+            SegmentedButton<ThemePref>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(
+                    value: ThemePref.dark,
+                    icon: const Icon(Icons.dark_mode_rounded, size: 18),
+                    label: Text(context.tr('themeDark'))),
+                ButtonSegment(
+                    value: ThemePref.light,
+                    icon: const Icon(Icons.light_mode_rounded, size: 18),
+                    label: Text(context.tr('themeLight'))),
+                ButtonSegment(
+                    value: ThemePref.system,
+                    icon: const Icon(Icons.settings_suggest_rounded, size: 18),
+                    label: Text(context.tr('system'))),
+              ],
+              selected: {s.themePref},
+              onSelectionChanged: (v) => s.update((s) => s.themePref = v.first),
+            ),
+          ]),
           _section(icon: Icons.translate_rounded, context.tr('interface'), [
             Text(context.tr('language')),
             const SizedBox(height: 6),
@@ -173,18 +196,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: TranslatorKind.onDevice,
                   title: Text(context.tr('engineOffline')),
                   subtitle: Text(context.tr('engineOfflineHint'),
-                      style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                      style: TextStyle(color: AppColors.textDim, fontSize: 12)),
                 ),
                 RadioListTile<TranslatorKind>(
                   contentPadding: EdgeInsets.zero,
                   value: TranslatorKind.llm,
                   title: Text(context.tr('engineOnline')),
                   subtitle: Text(context.tr('engineOnlineHint'),
-                      style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                      style: TextStyle(color: AppColors.textDim, fontSize: 12)),
                 ),
               ]),
             ),
-            const Divider(color: AppColors.glassBorder),
+            Divider(color: AppColors.glassBorder),
             Row(children: [
               Icon(
                 _modelReady == true ? Icons.check_circle_rounded : Icons.download_for_offline_rounded,
@@ -252,7 +275,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 6),
               Text(context.tr('apiKeyHint'),
-                  style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                  style: TextStyle(color: AppColors.textDim, fontSize: 12)),
               const SizedBox(height: 10),
               Row(children: [
                 Expanded(
@@ -271,7 +294,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            child: CircularProgressIndicator(strokeWidth: 2))
                         : Text(context.tr('testConnection')),
                   ),
                 ),
@@ -291,7 +314,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 6),
             Text(context.tr('registerHint_${s.register.name}'),
-                style: const TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.4)),
+                style: TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.4)),
             if (s.register == ArabicRegister.casual) ...[
               const SizedBox(height: 10),
               DropdownButtonFormField<ArabicDialect>(
@@ -315,7 +338,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(context.tr('deepContext')),
                 subtitle: Text(context.tr('deepContextHint'),
-                    style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                    style: TextStyle(color: AppColors.textDim, fontSize: 12)),
                 value: s.deepContext,
                 onChanged: (v) => s.update((s) => s.deepContext = v),
               ),
@@ -323,7 +346,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(context.tr('aiReview')),
                 subtitle: Text(context.tr('aiReviewHint'),
-                    style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                    style: TextStyle(color: AppColors.textDim, fontSize: 12)),
                 value: s.aiReview,
                 onChanged: (v) => s.update((s) => s.aiReview = v),
               ),
@@ -350,7 +373,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               contentPadding: EdgeInsets.zero,
               title: Text(context.tr('sentenceCase')),
               subtitle: Text(context.tr('sentenceCaseHint'),
-                  style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                  style: TextStyle(color: AppColors.textDim, fontSize: 12)),
               value: s.sentenceCaseSource,
               onChanged: (v) => s.update((s) => s.sentenceCaseSource = v),
             ),
@@ -386,7 +409,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _feature(context, Icons.lock_rounded, AppColors.accent2, 'featPrivacy'),
           ]),
           Center(
-            child: Text('COMICS STUDIO 2.0.0',
+            child: Text('COMICS STUDIO 3.0.0',
                 style: TextStyle(color: AppColors.textDim.withValues(alpha: 0.6), fontSize: 12)),
           ),
         ],

@@ -236,10 +236,11 @@ class PageDoctor {
     if (lettered.isEmpty) return out;
     final sizes = <String, double>{};
     for (final r in lettered) {
-      final (h, minW, size) = measureLettering(r);
-      sizes[r.id] = size;
-      if (h > r.layoutRect.height + 1 || minW > r.layoutRect.width + 1) {
-        out.add(PageIssue(IssueKind.overflow, IssueSeverity.error, r.layoutRect, regionId: r.id));
+      final l = layoutOf(r);
+      sizes[r.id] = l.fontSize;
+      if (!l.fits) {
+        out.add(PageIssue(IssueKind.overflow, IssueSeverity.error, r.layoutRect,
+            regionId: r.id, needsTranslator: true));
       }
       final inBubble = r.fillColor != null && r.bubbleRect != r.textRect;
       if (inBubble && (r.type == RegionType.speech || r.type == RegionType.caption)) {
@@ -337,6 +338,23 @@ class PageDoctor {
     return ops;
   }
 
+  /// Makes the lettering of [r] fit its balloon without changing the words:
+  /// auto-fit first, then the full balloon area. Returns true when it fits.
+  static bool fitRegion(TextRegion r) {
+    if (letteringFits(r)) return true;
+    r.style.autoFit = true;
+    if (letteringFits(r)) return true;
+    r.layoutRect = layoutFor(r.bubbleRect, r.textRect, r.type, _rectangular(r));
+    return letteringFits(r);
+  }
+
+  /// Auto-fits every bubble of [page]; returns the regions that still do
+  /// not fit (they need a shorter translation or manual editing).
+  static List<TextRegion> fitPage(ComicPage page) => [
+        for (final r in page.regions)
+          if (r.translate && r.translation.trim().isNotEmpty && !fitRegion(r)) r,
+      ];
+
   /// Applies the lettering / translation-text repairs that need no engine.
   /// Returns how many were applied.
   int applyLayoutFixes(ComicPage page, List<PageIssue> issues) {
@@ -346,12 +364,7 @@ class PageDoctor {
       if (r == null) continue;
       switch (i.kind) {
         case IssueKind.overflow:
-          r.style.autoFit = true;
-          final (h, minW, size) = measureLettering(r);
-          if (h > r.layoutRect.height + 1 || minW > r.layoutRect.width + 1 || size < 8) {
-            r.layoutRect = layoutFor(r.bubbleRect, r.textRect, r.type, _rectangular(r));
-          }
-          n++;
+          if (fitRegion(r)) n++;
         case IssueKind.outsideBubble:
           final inner = r.bubbleRect.deflate(r.bubbleRect.shortestSide * 0.05);
           final clipped = r.layoutRect.intersect(inner);
@@ -456,6 +469,22 @@ class PageDoctor {
         error = '$e';
       } finally {
         await provider.dispose();
+      }
+    }
+    // Lines that are still too long for their balloon after re-layout get a
+    // shorter translation from the AI (keeping the meaning).
+    final tooLong = todo
+        .where((i) => i.kind == IssueKind.overflow)
+        .map((i) => _region(page, i.regionId))
+        .whereType<TextRegion>()
+        .where((r) => !fitRegion(r))
+        .map((r) => r.id)
+        .toSet();
+    if (tooLong.isNotEmpty && settings.translator == TranslatorKind.llm) {
+      try {
+        await processor.shortenTranslations(p, page, tooLong);
+      } catch (e) {
+        error ??= '$e';
       }
     }
     // 2. Removing the original text where nothing was cleaned yet.

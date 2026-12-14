@@ -1,173 +1,271 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
-class AppColors {
-  static const black = Color(0xFF000000);
-  static const surface = Color(0xFF09090E);
-  static const surface2 = Color(0xFF13131B);
-  static const surface3 = Color(0xFF1C1C27);
-  static const accent = Color(0xFF8B6CFF);
-  static const accentDeep = Color(0xFF5B3FE0);
-  static const accent2 = Color(0xFF22D3EE);
-  static const blue = Color(0xFF4F7CFF);
-  static const pink = Color(0xFFFF5C9A);
-  static const success = Color(0xFF34D399);
-  static const warning = Color(0xFFFBBF24);
-  static const danger = Color(0xFFFF5470);
-  static const text = Color(0xFFF4F4F8);
-  static const textDim = Color(0xFF9A9AAE);
-  static const textFaint = Color(0xFF6B6B80);
-  static const glass = Color(0x14FFFFFF);
-  static const glassBorder = Color(0x22FFFFFF);
+/// Colours of one theme.
+class Palette {
+  final Brightness brightness;
+  final Color bg, surface, surface2, surface3;
+  final Color text, textDim, textFaint;
+  final Color border, glass;
+  final Color accent, onAccent, info;
+  const Palette({
+    required this.brightness,
+    required this.bg,
+    required this.surface,
+    required this.surface2,
+    required this.surface3,
+    required this.text,
+    required this.textDim,
+    required this.textFaint,
+    required this.border,
+    required this.glass,
+    required this.accent,
+    required this.onAccent,
+    required this.info,
+  });
 
-  static const gradient = LinearGradient(
-    colors: [accent, blue, accent2],
-    stops: [0, 0.55, 1],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
+  /// Natural AMOLED black.
+  static const dark = Palette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF000000),
+    surface: Color(0xFF0C0C0E),
+    surface2: Color(0xFF151517),
+    surface3: Color(0xFF222225),
+    text: Color(0xFFFFFFFF),
+    textDim: Color(0xFFA1A1AA),
+    textFaint: Color(0xFF71717A),
+    border: Color(0xFF2C2C30),
+    glass: Color(0x12FFFFFF),
+    accent: Color(0xFFFFFFFF),
+    onAccent: Color(0xFF000000),
+    info: Color(0xFF60A5FA),
   );
 
-  static const warmGradient = LinearGradient(
-    colors: [pink, accent],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
+  /// Natural white.
+  static const light = Palette(
+    brightness: Brightness.light,
+    bg: Color(0xFFFFFFFF),
+    surface: Color(0xFFFAFAFA),
+    surface2: Color(0xFFF4F4F5),
+    surface3: Color(0xFFE4E4E7),
+    text: Color(0xFF0A0A0A),
+    textDim: Color(0xFF52525B),
+    textFaint: Color(0xFF9F9FA9),
+    border: Color(0xFFE0E0E4),
+    glass: Color(0x0A000000),
+    accent: Color(0xFF0A0A0A),
+    onAccent: Color(0xFFFFFFFF),
+    info: Color(0xFF2563EB),
   );
-
-  static LinearGradient tinted(Color c) => LinearGradient(
-        colors: [c, Color.lerp(c, Colors.white, 0.25)!],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      );
 }
 
-ThemeData buildTheme() {
+/// Colours of the current theme. The app switches the palette when the
+/// theme changes (see main.dart), so every screen follows Dark / Light.
+class AppColors {
+  static Palette _p = Palette.dark;
+  static Palette get palette => _p;
+  static Brightness get brightness => _p.brightness;
+  static void use(Brightness b) => _p = b == Brightness.light ? Palette.light : Palette.dark;
+
+  static Color get black => _p.bg; // page background
+  static Color get background => _p.bg;
+  static Color get surface => _p.surface;
+  static Color get surface2 => _p.surface2;
+  static Color get surface3 => _p.surface3;
+  static Color get text => _p.text;
+  static Color get textDim => _p.textDim;
+  static Color get textFaint => _p.textFaint;
+  static Color get glass => _p.glass;
+  static Color get glassBorder => _p.border;
+  static Color get border => _p.border;
+
+  /// Primary actions are plain black-on-white / white-on-black.
+  static Color get accent => _p.accent;
+  static Color get onAccent => _p.onAccent;
+  static Color get accentDeep => _p.accent;
+
+  /// The only colour accent, used sparingly for information.
+  static Color get accent2 => _p.info;
+  static Color get blue => _p.info;
+  static Color get pink => const Color(0xFFE11D48);
+
+  static const success = Color(0xFF16A34A);
+  static const warning = Color(0xFFD97706);
+  static const danger = Color(0xFFDC2626);
+
+  /// Kept for older call sites: plain, flat fills (no colourful gradients).
+  static LinearGradient get gradient => LinearGradient(colors: [_p.accent, _p.accent]);
+  static LinearGradient get warmGradient => gradient;
+  static LinearGradient tinted(Color c) => LinearGradient(colors: [c, c]);
+}
+
+/// Marks every element below [context] for rebuild (after a theme switch,
+/// widgets that read [AppColors] directly repaint with the new palette).
+void rebuildAll(BuildContext context) {
+  void visit(Element e) {
+    e.markNeedsBuild();
+    e.visitChildren(visit);
+  }
+
+  (context as Element).visitChildren(visit);
+}
+
+ThemeData buildTheme(Brightness brightness) {
+  final p = brightness == Brightness.light ? Palette.light : Palette.dark;
   final base = ThemeData(
     useMaterial3: true,
-    brightness: Brightness.dark,
+    brightness: brightness,
     fontFamily: 'Tajawal',
-    scaffoldBackgroundColor: AppColors.black,
-    colorScheme: const ColorScheme.dark(
-      primary: AppColors.accent,
-      secondary: AppColors.accent2,
-      surface: AppColors.surface,
+    scaffoldBackgroundColor: p.bg,
+    colorScheme: ColorScheme(
+      brightness: brightness,
+      primary: p.accent,
+      onPrimary: p.onAccent,
+      secondary: p.info,
+      onSecondary: Colors.white,
+      surface: p.bg,
+      onSurface: p.text,
+      surfaceContainerLowest: p.bg,
+      surfaceContainerLow: p.surface,
+      surfaceContainer: p.surface2,
+      surfaceContainerHigh: p.surface2,
+      surfaceContainerHighest: p.surface3,
+      onSurfaceVariant: p.textDim,
+      outline: p.border,
+      outlineVariant: p.border,
+      secondaryContainer: p.surface3,
+      onSecondaryContainer: p.text,
       error: AppColors.danger,
-      onPrimary: Colors.white,
-      onSurface: AppColors.text,
+      onError: Colors.white,
     ),
   );
-  final text = base.textTheme.apply(bodyColor: AppColors.text, displayColor: AppColors.text);
+  final text = base.textTheme.apply(bodyColor: p.text, displayColor: p.text);
   return base.copyWith(
     textTheme: text.copyWith(
-      headlineSmall: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.2),
+      headlineSmall: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
       titleLarge: text.titleLarge?.copyWith(fontWeight: FontWeight.w800),
       titleMedium: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
     ),
-    appBarTheme: const AppBarTheme(
-      backgroundColor: Colors.transparent,
+    appBarTheme: AppBarTheme(
+      backgroundColor: p.bg,
+      foregroundColor: p.text,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
-      titleTextStyle: TextStyle(
-          fontFamily: 'Tajawal', fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.text),
+      titleTextStyle:
+          TextStyle(fontFamily: 'Tajawal', fontSize: 20, fontWeight: FontWeight.w800, color: p.text),
     ),
     cardTheme: CardThemeData(
-      color: AppColors.surface2,
+      color: p.surface2,
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16), side: BorderSide(color: p.border)),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: AppColors.surface2,
+      backgroundColor: p.surface,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(26),
-          side: const BorderSide(color: AppColors.glassBorder)),
+          borderRadius: BorderRadius.circular(20), side: BorderSide(color: p.border)),
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: AppColors.surface,
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: p.surface,
       showDragHandle: true,
-      dragHandleColor: AppColors.textFaint,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      dragHandleColor: p.textFaint,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: AppColors.surface3,
-      contentTextStyle: const TextStyle(color: AppColors.text, fontFamily: 'Tajawal'),
+      backgroundColor: p.surface3,
+      contentTextStyle: TextStyle(color: p.text, fontFamily: 'Tajawal'),
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: AppColors.glassBorder)),
+          borderRadius: BorderRadius.circular(12), side: BorderSide(color: p.border)),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: AppColors.glass,
-      border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-      enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0x14FFFFFF))),
+      fillColor: p.surface2,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: p.border)),
+      enabledBorder:
+          OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: p.border)),
       focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.accent, width: 1.4)),
+          borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: p.text, width: 1.3)),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      labelStyle: const TextStyle(color: AppColors.textDim),
+      labelStyle: TextStyle(color: p.textDim),
+      helperStyle: TextStyle(color: p.textFaint),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
+        backgroundColor: p.accent,
+        foregroundColor: p.onAccent,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(fontFamily: 'Tajawal', fontWeight: FontWeight.w800),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: AppColors.text,
-        side: const BorderSide(color: AppColors.glassBorder),
+        foregroundColor: p.text,
+        side: BorderSide(color: p.border),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(fontFamily: 'Tajawal', fontWeight: FontWeight.w700),
       ),
     ),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: p.text)),
+    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: p.text)),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: p.accent,
+      foregroundColor: p.onAccent,
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    ),
     chipTheme: ChipThemeData(
-      backgroundColor: AppColors.surface2,
-      selectedColor: AppColors.accent.withValues(alpha: 0.35),
-      side: const BorderSide(color: AppColors.glassBorder),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      labelStyle: const TextStyle(fontFamily: 'Tajawal', fontWeight: FontWeight.w600),
+      backgroundColor: p.surface2,
+      selectedColor: p.surface3,
+      side: BorderSide(color: p.border),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      labelStyle: TextStyle(fontFamily: 'Tajawal', fontWeight: FontWeight.w600, color: p.text),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
-        side: const WidgetStatePropertyAll(BorderSide(color: AppColors.glassBorder)),
-        backgroundColor: WidgetStateProperty.resolveWith((s) =>
-            s.contains(WidgetState.selected) ? AppColors.accent.withValues(alpha: 0.35) : Colors.transparent),
-        textStyle: const WidgetStatePropertyAll(
-            TextStyle(fontFamily: 'Tajawal', fontWeight: FontWeight.w700)),
+        side: WidgetStatePropertyAll(BorderSide(color: p.border)),
+        backgroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? p.accent : Colors.transparent),
+        foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? p.onAccent : p.text),
+        textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: 'Tajawal', fontWeight: FontWeight.w700)),
       ),
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: const WidgetStatePropertyAll(Colors.white),
-      trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? AppColors.accent : AppColors.surface3),
-      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.onAccent : p.textDim),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.accent : p.surface3),
+      trackOutlineColor: WidgetStatePropertyAll(p.border),
     ),
-    sliderTheme: const SliderThemeData(
-      activeTrackColor: AppColors.accent,
-      thumbColor: Colors.white,
-      inactiveTrackColor: AppColors.glassBorder,
-      trackHeight: 4,
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.accent : Colors.transparent),
+      checkColor: WidgetStatePropertyAll(p.onAccent),
     ),
-    dividerTheme: const DividerThemeData(color: AppColors.glassBorder, space: 1),
-    listTileTheme: const ListTileThemeData(iconColor: AppColors.textDim),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(color: AppColors.accent),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: p.accent,
+      thumbColor: p.accent,
+      inactiveTrackColor: p.surface3,
+      trackHeight: 3,
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: p.text,
+      unselectedLabelColor: p.textDim,
+      indicatorColor: p.text,
+      dividerColor: p.border,
+    ),
+    dividerTheme: DividerThemeData(color: p.border, space: 1),
+    listTileTheme: ListTileThemeData(iconColor: p.textDim, textColor: p.text),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: p.accent, linearTrackColor: p.surface3),
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
       TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
     }),
   );
 }
 
-/// Frosted "liquid glass" panel: blurred backdrop, soft gradient fill and a
-/// light rim that is brighter at the top, like real glass.
+/// A plain surface panel with a subtle border.
 class Glass extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -178,189 +276,61 @@ class Glass extends StatelessWidget {
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(12),
-    this.radius = const BorderRadius.all(Radius.circular(22)),
-    this.blur = 24,
+    this.radius = const BorderRadius.all(Radius.circular(16)),
+    this.blur = 0,
     this.tint,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final t = tint ?? Colors.white;
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: CustomPaint(
-          foregroundPainter: _RimPainter(radius),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  t.withValues(alpha: 0.11),
-                  t.withValues(alpha: 0.04),
-                  AppColors.black.withValues(alpha: 0.25),
-                ],
-              ),
-            ),
-            child: child,
-          ),
+  Widget build(BuildContext context) => Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: AppColors.surface2,
+          borderRadius: radius,
+          border: Border.all(color: AppColors.border),
         ),
-      ),
-    );
-  }
+        child: child,
+      );
 }
 
-class _RimPainter extends CustomPainter {
-  final BorderRadius radius;
-  _RimPainter(this.radius);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final rr = radius.toRRect(rect).deflate(0.5);
-    canvas.drawRRect(
-      rr,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0x55FFFFFF), Color(0x14FFFFFF), Color(0x0AFFFFFF)],
-        ).createShader(rect),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_RimPainter old) => old.radius != radius;
-}
-
-/// Soft colour glows behind the AMOLED black screens. Painted once (no
-/// continuous animation) so it costs no battery and no frames while idle.
+/// Plain page background (kept as a wrapper so screens need no changes).
 class AuroraBackground extends StatelessWidget {
   final Widget child;
   final double intensity;
   const AuroraBackground({super.key, required this.child, this.intensity = 1});
-
   @override
-  Widget build(BuildContext context) {
-    return Stack(children: [
-      Positioned.fill(
-        child: RepaintBoundary(
-          child: CustomPaint(painter: _AuroraPainter(0.12, intensity)),
-        ),
-      ),
-      Positioned.fill(child: child),
-    ]);
-  }
-}
-
-class _AuroraPainter extends CustomPainter {
-  final double t;
-  final double k;
-  _AuroraPainter(this.t, this.k);
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = AppColors.black);
-    final a = t * 2 * math.pi;
-    void glow(Color c, double x, double y, double r, double alpha) {
-      final center = Offset(size.width * x, size.height * y);
-      final radius = size.shortestSide * r;
-      canvas.drawCircle(
-        center,
-        radius,
-        Paint()
-          ..shader = RadialGradient(colors: [
-            c.withValues(alpha: alpha * k),
-            c.withValues(alpha: 0),
-          ]).createShader(Rect.fromCircle(center: center, radius: radius)),
-      );
-    }
-
-    glow(AppColors.accent, 0.15 + 0.08 * math.sin(a), 0.08 + 0.05 * math.cos(a), 0.95, 0.30);
-    glow(AppColors.blue, 0.95 + 0.06 * math.cos(a * 1.3), 0.30 + 0.07 * math.sin(a), 0.75, 0.18);
-    glow(AppColors.accent2, 0.30 + 0.10 * math.cos(a * 0.7), 1.02 + 0.04 * math.sin(a), 0.85, 0.12);
-  }
-
-  @override
-  bool shouldRepaint(_AuroraPainter old) => old.t != t || old.k != k;
+  Widget build(BuildContext context) => ColoredBox(color: AppColors.background, child: child);
 }
 
 class GradientText extends StatelessWidget {
   final String text;
   final TextStyle style;
-  final Gradient gradient;
-  const GradientText(this.text,
-      {super.key, required this.style, this.gradient = AppColors.gradient});
+  const GradientText(this.text, {super.key, required this.style});
   @override
-  Widget build(BuildContext context) => ShaderMask(
-        shaderCallback: (r) => gradient.createShader(r),
-        child: Text(text, style: style.copyWith(color: Colors.white)),
-      );
+  Widget build(BuildContext context) => Text(text, style: style.copyWith(color: AppColors.text));
 }
 
-/// Primary call-to-action with the brand gradient and a soft glow.
+/// Primary action: solid black-on-white / white-on-black button.
 class GradientButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final IconData? icon;
   final String label;
-  final Gradient gradient;
+  final Gradient? gradient;
   final bool compact;
   const GradientButton(
-      {super.key,
-      required this.onPressed,
-      required this.label,
-      this.icon,
-      this.gradient = AppColors.gradient,
-      this.compact = false});
+      {super.key, required this.onPressed, required this.label, this.icon, this.gradient, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
-    final enabled = onPressed != null;
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 200),
-      opacity: enabled ? 1 : 0.45,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: gradient,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: enabled
-              ? [
-                  BoxShadow(
-                      color: AppColors.accent.withValues(alpha: 0.35),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6)),
-                ]
-              : null,
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: onPressed,
-            borderRadius: BorderRadius.circular(16),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: compact ? 11 : 14),
-              child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 20, color: Colors.white),
-                  const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5)),
-                ),
-              ]),
-            ),
-          ),
-        ),
-      ),
+    final style = FilledButton.styleFrom(
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: compact ? 11 : 14),
+      disabledBackgroundColor: AppColors.surface3,
+      disabledForegroundColor: AppColors.textFaint,
     );
+    final text = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
+    return icon == null
+        ? FilledButton(onPressed: onPressed, style: style, child: text)
+        : FilledButton.icon(onPressed: onPressed, style: style, icon: Icon(icon, size: 20), label: text);
   }
 }
 
@@ -372,11 +342,10 @@ class StatusPill extends StatelessWidget {
   const StatusPill({super.key, required this.label, required this.color, this.icon});
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.16),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(8),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (icon != null) ...[
@@ -396,23 +365,14 @@ class SectionHeader extends StatelessWidget {
   const SectionHeader(this.title, {super.key, this.icon, this.trailing});
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 6, 4, 10),
+        padding: const EdgeInsets.fromLTRB(2, 6, 2, 10),
         child: Row(children: [
           if (icon != null) ...[
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                gradient: AppColors.gradient,
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Icon(icon, size: 16, color: Colors.white),
-            ),
+            Icon(icon, size: 20, color: AppColors.text),
             const SizedBox(width: 10),
           ],
           Expanded(
-            child: Text(title,
-                style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, letterSpacing: 0.1)),
+            child: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.text)),
           ),
           ?trailing,
         ]),
@@ -424,25 +384,10 @@ class ProgressPill extends StatelessWidget {
   final double height;
   const ProgressPill({super.key, required this.value, this.height = 6});
   @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(height),
-      child: Container(
-        height: height,
-        color: AppColors.glass,
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: AnimatedFractionallySizedBox(
-            duration: const Duration(milliseconds: 400),
-            curve: Curves.easeOutCubic,
-            widthFactor: value.clamp(0, 1),
-            child: Container(
-                decoration: const BoxDecoration(gradient: AppColors.gradient)),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(height),
+        child: LinearProgressIndicator(value: value.clamp(0, 1), minHeight: height),
+      );
 }
 
 /// Circular progress with the percentage in the middle.
@@ -455,91 +400,54 @@ class ProgressRing extends StatelessWidget {
         width: size,
         height: size,
         child: Stack(alignment: Alignment.center, children: [
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: value.clamp(0, 1)),
-            duration: const Duration(milliseconds: 700),
-            curve: Curves.easeOutCubic,
-            builder: (_, v, _) => CustomPaint(size: Size.square(size), painter: _RingPainter(v)),
+          SizedBox(
+            width: size,
+            height: size,
+            child: CircularProgressIndicator(
+              value: value.clamp(0, 1),
+              strokeWidth: 3.5,
+              backgroundColor: AppColors.surface3,
+              strokeCap: StrokeCap.round,
+            ),
           ),
           Text('${(value * 100).round()}%',
-              style: TextStyle(fontSize: size * 0.24, fontWeight: FontWeight.w800)),
+              style: TextStyle(fontSize: math.max(9, size * 0.24), fontWeight: FontWeight.w800)),
         ]),
       );
 }
 
-class _RingPainter extends CustomPainter {
-  final double v;
-  _RingPainter(this.v);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = (Offset.zero & size).deflate(3);
-    canvas.drawArc(
-        r,
-        0,
-        2 * math.pi,
-        false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4
-          ..color = AppColors.glassBorder);
-    if (v <= 0) return;
-    canvas.drawArc(
-        r,
-        -math.pi / 2,
-        2 * math.pi * v,
-        false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4
-          ..strokeCap = StrokeCap.round
-          ..shader = const SweepGradient(
-            colors: [AppColors.accent, AppColors.accent2, AppColors.accent],
-          ).createShader(r));
-  }
-
-  @override
-  bool shouldRepaint(_RingPainter old) => old.v != v;
-}
-
-/// Small rounded tool button used in glass toolbars.
+/// Small rounded tool button used in toolbars.
 class ToolButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
   final bool active;
-  const ToolButton(
-      {super.key,
-      required this.icon,
-      required this.tooltip,
-      this.onPressed,
-      this.active = false});
+  const ToolButton({super.key, required this.icon, required this.tooltip, this.onPressed, this.active = false});
   @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          gradient: active ? AppColors.gradient : null,
+  Widget build(BuildContext context) => Tooltip(
+        message: tooltip,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            color: active ? AppColors.accent : null,
+          ),
+          child: IconButton(
+            onPressed: onPressed,
+            icon: Icon(icon, size: 22),
+            color: active ? AppColors.onAccent : AppColors.text,
+            disabledColor: AppColors.textFaint,
+          ),
         ),
-        child: IconButton(
-          onPressed: onPressed,
-          icon: Icon(icon, size: 22),
-          color: onPressed == null ? AppColors.textDim.withValues(alpha: 0.4) : Colors.white,
-        ),
-      ),
-    );
-  }
+      );
 }
 
-/// Large tappable tile for a tool (icon, title, one-line description).
+/// Large tappable row for a tool (icon, title, one-line description).
 class ToolTile extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? subtitle;
   final VoidCallback? onTap;
-  final Gradient gradient;
+  final Gradient? gradient;
   final bool highlight;
   const ToolTile({
     super.key,
@@ -547,7 +455,7 @@ class ToolTile extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.onTap,
-    this.gradient = AppColors.gradient,
+    this.gradient,
     this.highlight = false,
   });
 
@@ -557,24 +465,26 @@ class ToolTile extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: Material(
-        color: highlight ? AppColors.accent.withValues(alpha: 0.16) : AppColors.surface2.withValues(alpha: 0.85),
-        borderRadius: BorderRadius.circular(18),
+        color: AppColors.surface2,
+        borderRadius: BorderRadius.circular(14),
         child: InkWell(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                  color: highlight ? AppColors.accent.withValues(alpha: 0.6) : AppColors.glassBorder),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: highlight ? AppColors.text : AppColors.border),
             ),
             child: Row(children: [
               Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(gradient: gradient, borderRadius: BorderRadius.circular(12)),
-                child: Icon(icon, color: Colors.white, size: 21),
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: highlight ? AppColors.accent : AppColors.surface3,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: highlight ? AppColors.onAccent : AppColors.text, size: 20),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -582,12 +492,12 @@ class ToolTile extends StatelessWidget {
                   Text(title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: AppColors.text)),
                   if (subtitle != null)
                     Text(subtitle!,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: AppColors.textDim, fontSize: 11.5, height: 1.25)),
+                        style: TextStyle(color: AppColors.textDim, fontSize: 11.5, height: 1.25)),
                 ]),
               ),
             ]),

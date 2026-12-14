@@ -687,6 +687,26 @@ class AiTranslationProvider extends TranslationProvider {
     return out;
   }
 
+  /// Shorter versions of the drafts that keep meaning, tone and voice but
+  /// fit "max_chars" (the balloon is too small for the current wording).
+  Future<Map<String, String>> shorten(List<TranslationItem> items, TranslationContext ctx) async {
+    final sys = StringBuffer()
+      ..writeln('You are the chief Arabic editor of a comic localisation studio. These Arabic lines do not fit their speech balloons.')
+      ..writeln('Rewrite each "draft" so it is at most "max_chars" characters, keeping the meaning of the English, the emotion, the character voice and the register. Prefer shorter synonyms and natural ellipsis; never drop essential information; never add English or quotation marks.')
+      ..writeln(registerInstruction(ctx.settings))
+      ..write(_memoryBlock(ctx))
+      ..writeln('OUTPUT: one JSON object only: {"items": [{"id": "<id>", "short": "<shorter Arabic>"}]}');
+    final reply = await client.complete(
+        system: sys.toString(), user: _userMessage(items, ctx, review: true), temperature: 0.4, maxTokens: 4000);
+    final j = extractJsonObject(reply);
+    return {
+      for (final it in (j['items'] as List? ?? const []).whereType<Map>())
+        if (it['id'] != null && _hasArabic('${it['short']}'))
+          it['id'].toString(): autoCorrectArabic('${it['short']}'.trim(),
+              arabicPunctuation: ctx.settings.arabicPunctuation),
+    };
+  }
+
   @override
   Future<Map<String, TranslationOutput>> review(
       List<TranslationItem> items, TranslationContext ctx) async {

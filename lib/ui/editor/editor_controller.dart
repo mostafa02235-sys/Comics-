@@ -345,6 +345,50 @@ class EditorController extends ChangeNotifier {
     changed();
   }
 
+  /// Moves the text box of [r] by a fraction of its balloon size.
+  void nudge(TextRegion r, double fx, double fy) {
+    checkpoint();
+    final b = r.bubbleRect;
+    r.layoutRect = r.layoutRect.shift(Offset(b.width * fx, b.height * fy));
+    changed();
+  }
+
+  /// Grows or shrinks the text box of [r] around its centre.
+  void scaleBox(TextRegion r, double f) {
+    checkpoint();
+    final l = r.layoutRect;
+    r.layoutRect = Rect.fromCenter(
+        center: l.center,
+        width: (l.width * f).clamp(12.0, page.width.toDouble()),
+        height: (l.height * f).clamp(12.0, page.height.toDouble()));
+    changed();
+  }
+
+  /// Centres the text box in its balloon.
+  void centerBox(TextRegion r) {
+    checkpoint();
+    r.layoutRect = r.layoutRect.shift(r.bubbleRect.center - r.layoutRect.center);
+    changed();
+  }
+
+  /// Recalculates the text fit (auto size, then full balloon area).
+  /// Returns true when the text now fits.
+  bool recalcFit(TextRegion r) {
+    checkpoint();
+    final ok = PageDoctor.fitRegion(r);
+    changed();
+    return ok;
+  }
+
+  /// Asks the AI for a shorter translation of [r] that fits its balloon.
+  Future<bool> shorten(TextRegion r, String label) => _busy(label, () async {
+        checkpoint();
+        final n = await _safe(() => processor.shortenTranslations(project, page, {r.id}));
+        PageDoctor.fitRegion(r);
+        changed();
+        return n > 0;
+      });
+
   // ---- translation ---------------------------------------------------------
 
   Future<void> translatePage(String label, {bool force = false}) => _busy(label, () async {

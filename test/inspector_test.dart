@@ -215,7 +215,7 @@ void main() {
           'مرحباً يا صديقي، كيف حالك اليوم؟');
       // Manual tiny font -> overflow; box partly outside its balloon.
       final b = region('b', const Rect.fromLTWH(500, 100, 300, 200), const Rect.fromLTWH(700, 150, 200, 100),
-          'هذه جملة طويلة جداً لا تتسع في هذا المربع الصغير أبداً مهما حاولنا')
+          'جملة قصيرة')
         ..style.autoFit = false
         ..style.fontSize = 60;
       // Overlaps a.

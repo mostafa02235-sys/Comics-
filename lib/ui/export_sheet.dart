@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../l10n.dart';
 import '../models/models.dart';
 import '../services/export_service.dart';
+import '../services/page_doctor.dart';
 import '../services/project_store.dart';
 import 'dialogs.dart';
 import 'theme.dart';
@@ -19,6 +20,24 @@ Future<void> showExportSheet(
     builder: (_) => _ExportSheet(single: pages.length == 1, initial: initial),
   );
   if (opts == null || !context.mounted) return;
+  // Text-fit validation: never export overflowing text silently.
+  final store = context.read<ProjectStore>();
+  final problems = <String>[];
+  for (int i = 0; i < pages.length; i++) {
+    final bad = PageDoctor.fitPage(pages[i]);
+    if (bad.isNotEmpty) {
+      final no = p.chapters.expand((c) => c.pages).toList().indexOf(pages[i]) + 1;
+      problems.add('${context.tr('page')} $no: ${bad.length}');
+    }
+  }
+  store.touch(p);
+  if (problems.isNotEmpty) {
+    final go = await confirm(context,
+        title: context.tr('fitProblemsTitle'),
+        body: '${context.tr('fitProblemsBody')}\n\n${problems.join('\n')}',
+        action: context.tr('exportAnyway'));
+    if (!go || !context.mounted) return;
+  }
   final exporter = context.read<ExportService>();
   try {
     final saved = await runWithProgress(context, context.tr('exporting'),
@@ -72,7 +91,7 @@ class _ExportSheetState extends State<_ExportSheet> {
             ),
             const SizedBox(height: 8),
             Text(context.tr('exportHint_${format.name}'),
-                style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                style: TextStyle(color: AppColors.textDim, fontSize: 12)),
             if (format == ExportFormat.zip)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

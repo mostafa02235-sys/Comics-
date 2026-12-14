@@ -81,7 +81,7 @@ class _EditorScreenState extends State<EditorScreen> {
         return PopScope(
           canPop: c.busy == null,
           child: Scaffold(
-            backgroundColor: Colors.black,
+            backgroundColor: AppColors.background,
             resizeToAvoidBottomInset: true,
             body: Stack(children: [
               Positioned.fill(
@@ -176,7 +176,7 @@ class _BusyOverlay extends StatelessWidget {
                       strokeWidth: 4,
                       backgroundColor: AppColors.glassBorder,
                     ),
-                    const Icon(Icons.auto_awesome_rounded, size: 22, color: AppColors.accent2),
+                    Icon(Icons.auto_awesome_rounded, size: 22, color: AppColors.accent2),
                   ]),
                 ),
                 const SizedBox(height: 16),
@@ -190,7 +190,7 @@ class _BusyOverlay extends StatelessWidget {
                     child: Text(c.busyDetail!,
                         key: ValueKey(c.busyDetail),
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppColors.textDim, fontSize: 12.5)),
+                        style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
                   ),
                 ],
               ]),
@@ -232,7 +232,7 @@ class _TopBar extends StatelessWidget {
             Text(context.tr('stage_${c.page.stage.name}'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: AppColors.textDim, fontSize: 10.5)),
+                style: TextStyle(color: AppColors.textDim, fontSize: 10.5)),
           ]),
         ),
         IconButton(
@@ -273,7 +273,7 @@ class _TopBar extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.all(9),
               child: Icon(Icons.flip_rounded,
-                  size: 22, color: c.showOriginal ? AppColors.accent2 : Colors.white),
+                  size: 22, color: c.showOriginal ? AppColors.accent2 : AppColors.text),
             ),
           ),
         ),
@@ -315,11 +315,8 @@ class _Dock extends StatelessWidget {
                   curve: Curves.easeOutCubic,
                   padding: const EdgeInsets.symmetric(vertical: 7),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    gradient: c.mode == m ? AppColors.gradient : null,
-                    boxShadow: c.mode == m
-                        ? [BoxShadow(color: AppColors.accent.withValues(alpha: 0.35), blurRadius: 12)]
-                        : null,
+                    borderRadius: BorderRadius.circular(14),
+                    color: c.mode == m ? AppColors.accent : null,
                   ),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Badge(
@@ -327,7 +324,7 @@ class _Dock extends StatelessWidget {
                       label: Text('$issueCount'),
                       backgroundColor: AppColors.danger,
                       child: Icon(icon, size: 21,
-                          color: c.mode == m ? Colors.white : AppColors.text.withValues(alpha: 0.85)),
+                          color: c.mode == m ? AppColors.onAccent : AppColors.text.withValues(alpha: 0.85)),
                     ),
                     const SizedBox(height: 3),
                     Text(context.tr('dock_${m.name}'),
@@ -336,7 +333,7 @@ class _Dock extends StatelessWidget {
                         style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
-                            color: c.mode == m ? Colors.white : AppColors.textDim)),
+                            color: c.mode == m ? AppColors.onAccent : AppColors.textDim)),
                   ]),
                 ),
               ),
@@ -380,7 +377,7 @@ class _DetectPanel extends StatelessWidget {
                     ? context.tr('detectHint')
                     : '${c.page.regions.length} ${context.tr('regionsFound')} • ${context.tr('tapToSelect')}',
             textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.textDim, fontSize: 13),
+            style: TextStyle(color: AppColors.textDim, fontSize: 13),
           ),
           const SizedBox(height: 10),
           Row(children: [
@@ -584,7 +581,7 @@ class _TranslatePanel extends StatelessWidget {
                 '${context.tr(online ? 'engineOnline' : 'engineOffline')} • $translated/${regions.length}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: AppColors.textDim, fontSize: 11.5),
+                style: TextStyle(color: AppColors.textDim, fontSize: 11.5),
               ),
             ),
           ]),
@@ -593,7 +590,7 @@ class _TranslatePanel extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text(context.tr('nothingToTranslate'),
-                textAlign: TextAlign.center, style: const TextStyle(color: AppColors.textDim)),
+                textAlign: TextAlign.center, style: TextStyle(color: AppColors.textDim)),
           )
         else
           Flexible(
@@ -689,7 +686,7 @@ class _RegionCardState extends State<_RegionCard> {
                       : context.tr('type_${r.type.name}'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, color: AppColors.textDim)),
+                  style: TextStyle(fontSize: 12, color: AppColors.textDim)),
             ),
             if (r.qaScore != null) ...[
               const SizedBox(width: 6),
@@ -763,7 +760,7 @@ class _RegionCardState extends State<_RegionCard> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(r.qaNotes.join('\n'),
-                      style: const TextStyle(fontSize: 11.5, color: AppColors.textDim, height: 1.35)),
+                      style: TextStyle(fontSize: 11.5, color: AppColors.textDim, height: 1.35)),
                 ),
               ]),
             ),
@@ -927,7 +924,7 @@ class _CleanPanel extends StatelessWidget {
           if (brushTools) ...[
             const SizedBox(height: 6),
             Row(children: [
-              const Icon(Icons.circle, size: 9, color: AppColors.textDim),
+              Icon(Icons.circle, size: 9, color: AppColors.textDim),
               Expanded(
                 child: Slider(
                   min: 2,
@@ -939,7 +936,7 @@ class _CleanPanel extends StatelessWidget {
                   },
                 ),
               ),
-              const Icon(Icons.circle, size: 20, color: AppColors.textDim),
+              Icon(Icons.circle, size: 20, color: AppColors.textDim),
               if (c.brushMode == BrushMode.paint) ...[
                 const SizedBox(width: 8),
                 GestureDetector(
@@ -956,14 +953,14 @@ class _CleanPanel extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: Color(c.paintColor),
                       shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
+                      border: Border.all(color: AppColors.text, width: 2),
                     ),
                   ),
                 ),
                 IconButton(
                   tooltip: context.tr('eyedropper'),
                   icon: Icon(Icons.colorize_rounded,
-                      color: c.eyedropper ? AppColors.accent2 : Colors.white),
+                      color: c.eyedropper ? AppColors.accent2 : AppColors.text),
                   onPressed: () {
                     c.eyedropper = !c.eyedropper;
                     c.refresh();
@@ -980,7 +977,7 @@ class _CleanPanel extends StatelessWidget {
                     ? context.tr('brushHint_${c.brushMode.name}')
                     : context.tr('removeTextHint'),
             textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.textDim, fontSize: 11.5),
+            style: TextStyle(color: AppColors.textDim, fontSize: 11.5),
           ),
         ]),
       ),
@@ -1006,18 +1003,20 @@ class _MiniTool extends StatelessWidget {
           margin: const EdgeInsets.symmetric(horizontal: 2),
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            gradient: active ? AppColors.gradient : null,
-            color: active ? null : AppColors.glass,
+            borderRadius: BorderRadius.circular(12),
+            color: active ? AppColors.accent : AppColors.surface3,
           ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 20),
+            Icon(icon, size: 20, color: active ? AppColors.onAccent : AppColors.text),
             const SizedBox(height: 3),
             Text(label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
+                style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: active ? AppColors.onAccent : AppColors.text)),
           ]),
         ),
       ),
@@ -1146,7 +1145,7 @@ Future<void> openCleanup(BuildContext context, EditorController c) async {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SectionHeader(context.tr('aiCleanup'), icon: Icons.auto_fix_high_rounded),
           Text(context.tr('aiCleanupHint'),
-              style: const TextStyle(color: AppColors.textDim, fontSize: 13, height: 1.45)),
+              style: TextStyle(color: AppColors.textDim, fontSize: 13, height: 1.45)),
           const SizedBox(height: 14),
           ToolTile(
             icon: Icons.bolt_rounded,
@@ -1265,7 +1264,7 @@ class _LetterPanelState extends State<_LetterPanel> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(context.tr('letterHint'),
               textAlign: TextAlign.center,
-              style: const TextStyle(color: AppColors.textDim, fontSize: 13)),
+              style: TextStyle(color: AppColors.textDim, fontSize: 13)),
           const SizedBox(height: 10),
           Row(children: [
             Expanded(
@@ -1302,18 +1301,46 @@ class _LetterPanelState extends State<_LetterPanel> {
       _text!.text = r.translation;
     }
     final s = r.style;
-    final size = effectiveFontSize(r);
+    final lay = layoutOf(r);
+    final size = lay.fontSize > 0 ? lay.fontSize : s.fontSize;
+    final online = context.read<AppSettings>().translator == TranslatorKind.llm;
+    final maxSize = (r.layoutRect.height * 0.9).clamp(12.0, 600.0);
+    Widget iconBtn(IconData i, String tip, VoidCallback onTap) => IconButton.filledTonal(
+          visualDensity: VisualDensity.compact,
+          tooltip: tip,
+          onPressed: onTap,
+          icon: Icon(i, size: 20),
+        );
     return _PanelBox(
       child: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // Preview original / translated.
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: true, icon: const Icon(Icons.image_outlined, size: 18), label: Text(context.tr('original'))),
+              ButtonSegment(value: false, icon: const Icon(Icons.translate_rounded, size: 18), label: Text(context.tr('translated'))),
+            ],
+            selected: {c.showOriginal},
+            onSelectionChanged: (v) {
+              c.showOriginal = v.first;
+              c.refresh();
+            },
+          ),
+          const SizedBox(height: 10),
           TextField(
             controller: _text,
             textDirection: TextDirection.rtl,
             textAlign: TextAlign.right,
             minLines: 1,
-            maxLines: 3,
+            maxLines: 4,
             style: TextStyle(fontFamily: s.fontFamily, fontSize: 16),
-            decoration: InputDecoration(isDense: true, labelText: context.tr('arabic')),
+            decoration: InputDecoration(
+              isDense: true,
+              labelText: context.tr('editTranslation'),
+              helperText: r.sourceText.isEmpty ? null : r.sourceText,
+              helperMaxLines: 2,
+            ),
             onChanged: (v) {
               if (!_dirty) {
                 c.checkpoint();
@@ -1323,6 +1350,50 @@ class _LetterPanelState extends State<_LetterPanel> {
             },
             onEditingComplete: () => c.approve(r),
           ),
+          const SizedBox(height: 8),
+          // Fit status.
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+            decoration: BoxDecoration(
+              color: (lay.fits ? AppColors.success : AppColors.danger).withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: (lay.fits ? AppColors.success : AppColors.danger).withValues(alpha: 0.4)),
+            ),
+            child: Row(children: [
+              Icon(lay.fits ? Icons.check_circle_rounded : Icons.error_rounded,
+                  size: 18, color: lay.fits ? AppColors.success : AppColors.danger),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  lay.fits
+                      ? '${context.tr('textFits')} • ${size.toStringAsFixed(0)} px • ${lay.lines.length} ${context.tr('linesShort')}'
+                      : context.tr('textDoesNotFit'),
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  final ok = c.recalcFit(r);
+                  showMessage(context, context.tr(ok ? 'fitOk' : 'fitStillTooLong'), error: !ok);
+                },
+                child: Text(context.tr('recalcFit')),
+              ),
+            ]),
+          ),
+          if (!lay.fits && online)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: OutlinedButton.icon(
+                onPressed: () => c.guard(() async {
+                  final ok = await c.shorten(r, context.tr('shortening'));
+                  if (context.mounted) {
+                    showMessage(context, context.tr(ok ? 'shortened' : 'fitStillTooLong'), error: !ok);
+                  }
+                }),
+                icon: const Icon(Icons.short_text_rounded),
+                label: Text(context.tr('shortenAi')),
+              ),
+            ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
             key: ValueKey('font_${r.id}_${s.fontFamily}'),
@@ -1340,7 +1411,8 @@ class _LetterPanelState extends State<_LetterPanel> {
           ),
           const SizedBox(height: 4),
           Row(children: [
-            Text(context.tr('autoFit')),
+            Expanded(child: Text(context.tr('fontSize'))),
+            Text(context.tr('autoFit'), style: TextStyle(fontSize: 12.5, color: AppColors.textDim)),
             Switch(
               value: s.autoFit,
               onChanged: (v) => c.editStyle(r, (st) {
@@ -1348,25 +1420,25 @@ class _LetterPanelState extends State<_LetterPanel> {
                 if (!v) st.fontSize = size;
               }),
             ),
-            const Spacer(),
-            Text('${size.toStringAsFixed(0)} px',
-                style: const TextStyle(color: AppColors.textDim)),
           ]),
-          if (!s.autoFit)
-            Slider(
-              min: 6,
-              max: (r.layoutRect.height).clamp(12, 600).toDouble(),
-              value: s.fontSize.clamp(6, (r.layoutRect.height).clamp(12, 600)).toDouble(),
-              onChangeStart: (_) => c.checkpoint(),
-              onChanged: (v) => c.editStyle(r, (st) => st.fontSize = v, record: false),
-            ),
+          Slider(
+            min: 6,
+            max: maxSize,
+            value: size.clamp(6, maxSize).toDouble(),
+            label: size.toStringAsFixed(0),
+            onChangeStart: (_) => c.checkpoint(),
+            onChanged: (v) => c.editStyle(r, (st) {
+              st.autoFit = false;
+              st.fontSize = v;
+            }, record: false),
+          ),
           Row(children: [
             Text(context.tr('lineSpacing')),
             Expanded(
               child: Slider(
-                min: 0.8,
+                min: 0.9,
                 max: 2.0,
-                value: s.lineHeight.clamp(0.8, 2.0),
+                value: (s.autoFit ? lay.lineSpacing : s.lineHeight).clamp(0.9, 2.0),
                 onChangeStart: (_) => c.checkpoint(),
                 onChanged: (v) => c.editStyle(r, (st) => st.lineHeight = v, record: false),
               ),
@@ -1378,11 +1450,23 @@ class _LetterPanelState extends State<_LetterPanel> {
               ButtonSegment(value: TextAlignment.right, icon: Icon(Icons.format_align_right_rounded)),
               ButtonSegment(value: TextAlignment.center, icon: Icon(Icons.format_align_center_rounded)),
               ButtonSegment(value: TextAlignment.left, icon: Icon(Icons.format_align_left_rounded)),
-              ButtonSegment(value: TextAlignment.justify, icon: Icon(Icons.format_align_justify_rounded)),
             ],
-            selected: {s.align},
+            selected: {s.align == TextAlignment.justify ? TextAlignment.center : s.align},
             onSelectionChanged: (v) => c.editStyle(r, (st) => st.align = v.first),
           ),
+          const SizedBox(height: 10),
+          // Position & size of the text box.
+          Text(context.tr('textPosition'), style: TextStyle(fontSize: 12.5, color: AppColors.textDim)),
+          const SizedBox(height: 4),
+          Wrap(alignment: WrapAlignment.center, spacing: 4, runSpacing: 4, children: [
+            iconBtn(Icons.arrow_upward_rounded, context.tr('moveUp'), () => c.nudge(r, 0, -0.04)),
+            iconBtn(Icons.arrow_downward_rounded, context.tr('moveDown'), () => c.nudge(r, 0, 0.04)),
+            iconBtn(Icons.arrow_back_rounded, context.tr('moveLeft'), () => c.nudge(r, -0.04, 0)),
+            iconBtn(Icons.arrow_forward_rounded, context.tr('moveRight'), () => c.nudge(r, 0.04, 0)),
+            iconBtn(Icons.filter_center_focus_rounded, context.tr('centerText'), () => c.centerBox(r)),
+            iconBtn(Icons.zoom_out_map_rounded, context.tr('biggerBox'), () => c.scaleBox(r, 1.1)),
+            iconBtn(Icons.zoom_in_map_rounded, context.tr('smallerBox'), () => c.scaleBox(r, 0.9)),
+          ]),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             FilterChip(
@@ -1459,7 +1543,7 @@ class _ColorDot extends StatelessWidget {
         decoration: BoxDecoration(
           color: Color(color),
           shape: BoxShape.circle,
-          border: Border.all(color: Colors.white54),
+          border: Border.all(color: AppColors.border),
         ),
       ),
       label: Text(label),
@@ -1495,7 +1579,7 @@ class _ComparePanel extends StatelessWidget {
           Text(context.tr('translated'), style: const TextStyle(fontSize: 12)),
         ]),
         Text(context.tr('compareHint'),
-            style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+            style: TextStyle(color: AppColors.textDim, fontSize: 12)),
       ]),
     );
   }

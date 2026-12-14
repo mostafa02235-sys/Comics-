@@ -7,8 +7,10 @@ import '../ai/project_memory.dart';
 import '../ai/translation_qa.dart';
 import '../engine/cleaner.dart';
 import '../engine/inspector.dart';
+import '../engine/lettering.dart' as lettering;
 import '../models/models.dart';
 import 'ocr_service.dart';
+import 'page_doctor.dart';
 import 'project_store.dart';
 import 'settings.dart';
 import 'translation_service.dart';
@@ -89,11 +91,7 @@ class PageProcessor {
   // ---- 4: translate -------------------------------------------------------
 
   /// Approximate size (image px) of the English lettering of [r].
-  static double sourceFontPx(TextRegion r) {
-    final n = math.max(4, r.sourceText.replaceAll(RegExp(r'\s+'), '').length);
-    final area = r.textRect.width * r.textRect.height;
-    return math.sqrt(area / (n * 0.72)).clamp(8.0, 400.0);
-  }
+  static double sourceFontPx(TextRegion r) => lettering.sourceFontPx(r);
 
   static int capacityOf(TextRegion r) =>
       balloonCapacity(r.layoutRect.width, r.layoutRect.height, sourceFontPx(r));
@@ -191,8 +189,28 @@ class PageProcessor {
           r.qaNotes = o.notes;
           mem.rememberLine(r.sourceText, r.translation, approved: false);
         }
+        // Make every new line fit its balloon; lines that are still too long
+        // get a shorter version from the AI translator.
+        final unfit = <String>{
+          for (final r in targets)
+            if (r.translation.trim().isNotEmpty && !PageDoctor.fitRegion(r)) r.id,
+        };
+        if (unfit.isNotEmpty && prov is AiTranslationProvider) {
+          try {
+            await shortenTranslations(p, page, unfit, provider: prov);
+            for (final r in targets) {
+              if (unfit.contains(r.id)) PageDoctor.fitRegion(r);
+            }
+          } on AiException {
+            // The longer lines stay; the editor highlights them.
+          }
+        }
       } finally {
         if (own) await prov.dispose();
+      }
+    } else {
+      for (final r in targets) {
+        if (r.translation.trim().isNotEmpty) PageDoctor.fitRegion(r);
       }
     }
     if (page.stage.index < PageStage.translated.index &&
@@ -242,6 +260,60 @@ class PageProcessor {
     }
     store.touch(p);
     return changed;
+  }
+
+  /// Asks the AI translator for shorter versions of the lines in [ids] that
+  /// do not fit their balloon (same meaning, fewer words). The previous text
+  /// is kept as an alternative. Returns how many lines changed.
+  Future<int> shortenTranslations(Project p, ComicPage page, Set<String> ids,
+      {TranslationProvider? provider}) async {
+    final targets = page.regions
+        .where((r) => ids.contains(r.id) && r.translation.trim().isNotEmpty)
+        .toList();
+    if (targets.isEmpty) return 0;
+    final own = provider == null;
+    final prov = provider ?? buildProvider(settings);
+    if (prov is! AiTranslationProvider) {
+      if (own) await prov.dispose();
+      return 0;
+    }
+    int changed = 0;
+    try {
+      final items = [
+        for (final r in targets)
+          TranslationItem(r.id, r.sourceText, r.type.name,
+              maxChars: math.max(4, (r.translation.length * fitRatio(r)).floor()),
+              position: positionOf(r, page),
+              draft: r.translation),
+      ];
+      final ctx = await _context(p, page, items.map((e) => e.text).join(' '));
+      final res = await prov.shorten(items, ctx);
+      final mem = await memoryOf(p);
+      for (final r in targets) {
+        final t = res[r.id];
+        if (t == null || t.trim().isEmpty || t.length >= r.translation.length) continue;
+        r.alternatives = [r.translation, ...r.alternatives.where((a) => a != t)].take(4).toList();
+        r.translation = postProcessArabic(t, settings);
+        r.style.autoFit = true;
+        mem.rememberLine(r.sourceText, r.translation, approved: false);
+        changed++;
+      }
+    } finally {
+      if (own) await prov.dispose();
+    }
+    store.touch(p);
+    return changed;
+  }
+
+  /// Share of the current translation that fits the balloon at a readable
+  /// size (1 = all of it).
+  static double fitRatio(TextRegion r) {
+    final l = lettering.layoutOf(r);
+    if (l.fits || l.lines.isEmpty) return 1;
+    final need = l.lines.length * l.lineHeight;
+    final have = r.layoutRect.height;
+    final ratio = (have / need) * 0.85;
+    return ratio.clamp(0.3, 0.95);
   }
 
   /// Stores a translation the user confirmed or edited.

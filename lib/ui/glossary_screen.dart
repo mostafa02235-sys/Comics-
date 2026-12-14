@@ -63,7 +63,7 @@ class GlossaryScreen extends StatelessWidget {
         floatingActionButton: FloatingActionButton(
           backgroundColor: AppColors.accent,
           onPressed: () => editGlossaryTerm(context),
-          child: const Icon(Icons.add_rounded, color: Colors.white),
+          child: Icon(Icons.add_rounded, color: AppColors.onAccent),
         ),
         body: TabBarView(children: [
           tm.glossary.isEmpty
@@ -78,7 +78,7 @@ class GlossaryScreen extends StatelessWidget {
                         title: Text(g.source, textDirection: TextDirection.ltr),
                         subtitle: Text(
                             g.note.isEmpty ? g.target : '${g.target}  •  ${g.note}',
-                            style: const TextStyle(color: AppColors.accent2)),
+                            style: TextStyle(color: AppColors.accent2)),
                         onTap: () => editGlossaryTerm(context, existing: g),
                         trailing: IconButton(
                           icon: const Icon(Icons.delete_outline_rounded),
@@ -96,7 +96,7 @@ class GlossaryScreen extends StatelessWidget {
                     child: Row(children: [
                       Expanded(
                           child: Text(context.tr('memoryHint'),
-                              style: const TextStyle(color: AppColors.textDim, fontSize: 12))),
+                              style: TextStyle(color: AppColors.textDim, fontSize: 12))),
                       TextButton(
                         onPressed: () async {
                           final ok = await confirm(context,
@@ -118,7 +118,7 @@ class GlossaryScreen extends StatelessWidget {
                           title: Text(mem[i].key, textDirection: TextDirection.ltr),
                           subtitle: Text(mem[i].value,
                               textDirection: TextDirection.rtl,
-                              style: const TextStyle(color: AppColors.accent2)),
+                              style: TextStyle(color: AppColors.accent2)),
                           trailing: IconButton(
                             icon: const Icon(Icons.delete_outline_rounded),
                             onPressed: () => tm.forget(mem[i].key),
@@ -138,7 +138,7 @@ class GlossaryScreen extends StatelessWidget {
           padding: const EdgeInsets.all(32),
           child: Text(c.tr(key),
               textAlign: TextAlign.center,
-              style: const TextStyle(color: AppColors.textDim, height: 1.6)),
+              style: TextStyle(color: AppColors.textDim, height: 1.6)),
         ),
       );
 }

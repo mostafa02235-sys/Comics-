@@ -229,7 +229,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                         onSelected: (_) => setState(() => _chapter = i),
                         selectedColor: AppColors.accent,
                         backgroundColor: AppColors.surface2,
-                        side: const BorderSide(color: AppColors.glassBorder),
+                        side: BorderSide(color: AppColors.glassBorder),
                         showCheckmark: false,
                       ),
                     ),
@@ -239,7 +239,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   label: Text(context.tr('chapter')),
                   onPressed: () => _addChapter(p),
                   backgroundColor: AppColors.surface2,
-                  side: const BorderSide(color: AppColors.glassBorder),
+                  side: BorderSide(color: AppColors.glassBorder),
                 ),
               ],
             ),
@@ -261,7 +261,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                       const SizedBox(height: 3),
                       Text(
                         '${ch.pages.length} ${context.tr('pagesShort')} • ${ch.pages.where((x) => x.stage == PageStage.lettered).length} ${context.tr('finishedStat')}',
-                        style: const TextStyle(color: AppColors.textDim, fontSize: 12.5),
+                        style: TextStyle(color: AppColors.textDim, fontSize: 12.5),
                       ),
                     ]),
                   ),
@@ -314,7 +314,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                       padding: const EdgeInsets.all(32),
                       child: Text(context.tr('noPages'),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: AppColors.textDim, height: 1.6)),
+                          style: TextStyle(color: AppColors.textDim, height: 1.6)),
                     ),
                   )
                 : ReorderableListView.builder(
@@ -370,7 +370,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                                               fontWeight: FontWeight.w700, fontSize: 15)),
                                       const SizedBox(height: 4),
                                       Text('${page.width} × ${page.height} • ${page.regions.length} ${context.tr('regionsShort')}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               color: AppColors.textDim, fontSize: 12)),
                                       const SizedBox(height: 6),
                                       Row(children: [
@@ -393,7 +393,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                                 ReorderableDragStartListener(
                                   index: i,
                                   enabled: !busy,
-                                  child: const Padding(
+                                  child: Padding(
                                     padding: EdgeInsets.all(8),
                                     child: Icon(Icons.drag_indicator_rounded,
                                         color: AppColors.textDim),

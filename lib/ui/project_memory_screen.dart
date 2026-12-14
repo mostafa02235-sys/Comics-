@@ -77,7 +77,7 @@ class _ProjectMemoryScreenState extends State<ProjectMemoryScreen> {
   Widget _hint(String key) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
         child: Text(context.tr(key),
-            style: const TextStyle(color: AppColors.textDim, fontSize: 12.5, height: 1.45)),
+            style: TextStyle(color: AppColors.textDim, fontSize: 12.5, height: 1.45)),
       );
 
   Widget _characters(ProjectMemory m) {
@@ -102,7 +102,7 @@ class _ProjectMemoryScreenState extends State<ProjectMemoryScreen> {
                 ),
                 if (ch.locked) ...[
                   const SizedBox(width: 6),
-                  const Icon(Icons.lock_rounded, size: 14, color: AppColors.textDim),
+                  Icon(Icons.lock_rounded, size: 14, color: AppColors.textDim),
                 ],
               ]),
               subtitle: ch.notes.isEmpty
@@ -269,7 +269,7 @@ class _ProjectMemoryScreenState extends State<ProjectMemoryScreen> {
         child: Row(children: [
           Expanded(
             child: Text('${m.lines.length} ${context.tr('linesRemembered')}',
-                style: const TextStyle(color: AppColors.textDim, fontSize: 12.5)),
+                style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
           ),
           if (m.lines.isNotEmpty)
             TextButton(
@@ -299,7 +299,7 @@ class _ProjectMemoryScreenState extends State<ProjectMemoryScreen> {
                 title: Text(e.key, textDirection: TextDirection.ltr, maxLines: 2, overflow: TextOverflow.ellipsis),
                 subtitle: Text(e.value.arabic,
                     textDirection: TextDirection.rtl,
-                    style: const TextStyle(fontSize: 14, color: AppColors.text)),
+                    style: TextStyle(fontSize: 14, color: AppColors.text)),
                 trailing: IconButton(
                   icon: const Icon(Icons.close_rounded, size: 18),
                   onPressed: () => m.forgetLine(e.key),

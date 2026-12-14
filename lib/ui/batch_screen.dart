@@ -54,7 +54,7 @@ class _BatchScreenState extends State<BatchScreen> {
                 settings.translator == TranslatorKind.onDevice
                     ? context.tr('engineOffline')
                     : '${context.tr('engineOnline')} • ${settings.llmModel}',
-                style: const TextStyle(color: AppColors.textDim, fontSize: 12),
+                style: TextStyle(color: AppColors.textDim, fontSize: 12),
               ),
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
@@ -71,14 +71,14 @@ class _BatchScreenState extends State<BatchScreen> {
                             b.prepare(widget.project, widget.chapter);
                           },
                     selectedColor: AppColors.accent.withValues(alpha: 0.35),
-                    side: const BorderSide(color: AppColors.glassBorder),
+                    side: BorderSide(color: AppColors.glassBorder),
                   ),
               ]),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(context.tr('redoAll')),
                 subtitle: Text(context.tr('redoAllHint'),
-                    style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                    style: TextStyle(color: AppColors.textDim, fontSize: 12)),
                 value: b.redo,
                 onChanged: b.running ? null : (v) => setState(() => b.redo = v),
               ),
@@ -89,7 +89,7 @@ class _BatchScreenState extends State<BatchScreen> {
                 mine
                     ? '${(b.progress * 100).round()}% • ${b.failedCount} ${context.tr('errors')}'
                     : '',
-                style: const TextStyle(color: AppColors.textDim, fontSize: 12),
+                style: TextStyle(color: AppColors.textDim, fontSize: 12),
               ),
               const SizedBox(height: 10),
               if (otherRunning)
@@ -141,7 +141,7 @@ class _BatchScreenState extends State<BatchScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Text(context.tr('batchKeepOpen'),
-              style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+              style: TextStyle(color: AppColors.textDim, fontSize: 12)),
         ),
         Expanded(
           child: ListView.builder(
@@ -162,7 +162,7 @@ class _BatchScreenState extends State<BatchScreen> {
                   lead = const Icon(Icons.error_rounded, color: AppColors.danger);
                 case PageRunState.skipped:
                 case PageRunState.waiting:
-                  lead = const Icon(Icons.radio_button_unchecked_rounded,
+                  lead = Icon(Icons.radio_button_unchecked_rounded,
                       color: AppColors.textDim);
               }
               return Card(

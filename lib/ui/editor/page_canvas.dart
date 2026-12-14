@@ -177,6 +177,14 @@ class _PageCanvasState extends State<PageCanvas> {
               ),
             if (!c.showOriginal) ..._regionOverlays(c, interactiveSelection),
             if (!c.showOriginal &&
+                c.showLettering &&
+                (c.mode == EditorMode.letter || c.mode == EditorMode.translate))
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(painter: _FitPainter(c.page.regions, _scale, c.revision)),
+                ),
+              ),
+            if (!c.showOriginal &&
                 c.issues.isNotEmpty &&
                 (c.mode == EditorMode.ai || c.mode == EditorMode.clean))
               Positioned.fill(
@@ -476,4 +484,42 @@ class _IssuePainter extends CustomPainter {
   @override
   bool shouldRepaint(_IssuePainter old) =>
       old.revision != revision || old.scale != scale || !identical(old.issues, issues);
+}
+
+/// Red dashed outline around bubbles whose Arabic text does not fit.
+class _FitPainter extends CustomPainter {
+  final List<TextRegion> regions;
+  final double scale;
+  final int revision;
+  _FitPainter(this.regions, this.scale, this.revision);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final r in regions) {
+      if (!r.translate || r.translation.trim().isEmpty || letteringFits(r)) continue;
+      final rr = RRect.fromRectAndRadius(r.layoutRect.inflate(3 / scale), Radius.circular(8 / scale));
+      final paint = Paint()
+        ..color = AppColors.danger
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5 / scale;
+      final path = Path()..addRRect(rr);
+      for (final m in path.computeMetrics()) {
+        double d = 0;
+        while (d < m.length) {
+          canvas.drawPath(m.extractPath(d, math.min(d + 7 / scale, m.length)), paint);
+          d += 12 / scale;
+        }
+      }
+      canvas.drawCircle(rr.outerRect.topRight, 9 / scale, Paint()..color = AppColors.danger);
+      final tp = TextPainter(
+        text: TextSpan(text: '!', style: TextStyle(color: const Color(0xFFFFFFFF), fontSize: 13 / scale, fontWeight: FontWeight.w900)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, rr.outerRect.topRight - Offset(tp.width / 2, tp.height / 2));
+      tp.dispose();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FitPainter old) => old.revision != revision || old.scale != scale;
 }

@@ -15,11 +15,6 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    systemNavigationBarColor: Colors.black,
-    statusBarIconBrightness: Brightness.light,
-  ));
   // Large comic pages: allow a bigger decoded-image cache.
   PaintingBinding.instance.imageCache.maximumSizeBytes = 300 << 20;
 
@@ -93,9 +88,19 @@ class _ComicsStudioAppState extends State<ComicsStudioApp>
         builder: (context, s, _) => MaterialApp(
           title: 'COMICS STUDIO',
           debugShowCheckedModeBanner: false,
-          theme: buildTheme(),
-          darkTheme: buildTheme(),
-          themeMode: ThemeMode.dark,
+          theme: buildTheme(Brightness.light),
+          darkTheme: buildTheme(Brightness.dark),
+          themeMode: switch (s.themePref) {
+            ThemePref.dark => ThemeMode.dark,
+            ThemePref.light => ThemeMode.light,
+            ThemePref.system => ThemeMode.system,
+          },
+          // Keep the colour palette, status bar and every screen in step
+          // with the active theme (also when the system theme changes).
+          builder: (context, child) => _ThemeSync(
+            brightness: Theme.of(context).brightness,
+            child: child ?? const SizedBox.shrink(),
+          ),
           locale: s.locale,
           supportedLocales: const [Locale('ar'), Locale('en')],
           localizationsDelegates: const [
@@ -111,6 +116,40 @@ class _ComicsStudioAppState extends State<ComicsStudioApp>
           home: const LibraryScreen(),
         ),
       ),
+    );
+  }
+}
+
+/// Switches [AppColors] to the active theme and rebuilds the screens that
+/// read it directly.
+class _ThemeSync extends StatefulWidget {
+  final Brightness brightness;
+  final Widget child;
+  const _ThemeSync({required this.brightness, required this.child});
+  @override
+  State<_ThemeSync> createState() => _ThemeSyncState();
+}
+
+class _ThemeSyncState extends State<_ThemeSync> {
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.brightness;
+    if (AppColors.brightness != b) {
+      AppColors.use(b);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) rebuildAll(context);
+      });
+    }
+    final dark = b == Brightness.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor: AppColors.background,
+        systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+      ),
+      child: widget.child,
     );
   }
 }

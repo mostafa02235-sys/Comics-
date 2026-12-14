@@ -139,7 +139,7 @@ class _ReportSheetState extends State<_ReportSheet> {
                 if (groups[g] != null) ...[
                   const SizedBox(height: 10),
                   Text(context.tr('group_${g.name}'),
-                      style: const TextStyle(
+                      style: TextStyle(
                           color: AppColors.textDim, fontWeight: FontWeight.w800, fontSize: 12.5, letterSpacing: 0.4)),
                   const SizedBox(height: 6),
                   for (final i in groups[g]!)
@@ -216,7 +216,7 @@ class _Summary extends StatelessWidget {
               Text(label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11.5, color: AppColors.textDim)),
+                  style: TextStyle(fontSize: 11.5, color: AppColors.textDim)),
             ]),
           ),
         );
@@ -328,14 +328,14 @@ class _IssueTile extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
               const SizedBox(height: 2),
               Text(context.tr('issueFix_${i.kind.name}'),
-                  style: const TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.35)),
+                  style: TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.35)),
               if (region != null && region.sourceText.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text('“${region.sourceText}”',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textDirection: TextDirection.ltr,
-                    style: const TextStyle(color: AppColors.textFaint, fontSize: 11.5)),
+                    style: TextStyle(color: AppColors.textFaint, fontSize: 11.5)),
               ],
               if (detail.isNotEmpty) ...[
                 const SizedBox(height: 4),
@@ -410,7 +410,7 @@ class _Crop extends StatelessWidget {
               height: page.height * s,
               child: Image.file(File(path),
                   fit: BoxFit.fill, cacheWidth: cacheW, gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => const ColoredBox(color: AppColors.surface3)),
+                  errorBuilder: (_, _, _) => ColoredBox(color: AppColors.surface3)),
             ),
             PositionedDirectional(
               top: 4,

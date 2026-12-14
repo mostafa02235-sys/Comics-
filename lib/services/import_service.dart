@@ -11,6 +11,14 @@ import 'project_store.dart';
 
 const imageExtensions = {'png', 'jpg', 'jpeg', 'webp'};
 
+/// A page image waiting in the New Comic preview (not yet in a project).
+class StagedPage {
+  final File file;
+  final String name;
+  bool selected = true;
+  StagedPage(this.file, this.name);
+}
+
 class ImportResult {
   final int added;
   final List<String> skipped;
@@ -199,6 +207,147 @@ class ImportService {
       pages.add(page);
     }
     return pages;
+  }
+
+  // ---- New comic flow: pick → preview/select/reorder → import -------------
+
+  /// Fresh temporary folder for one "New comic translation" session.
+  Future<Directory> newSession() => Directory(
+          '${store.root.parent.path}/staging/session_${DateTime.now().microsecondsSinceEpoch}')
+      .create(recursive: true);
+
+  Future<void> endSession(Directory dir) async {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  /// Opens the system picker; [images] limits it to pictures, otherwise
+  /// images, ZIP/CBZ archives and PDFs can be chosen.
+  Future<List<PlatformFile>> pickForNewComic({required bool images}) => images
+      ? FilePicker.pickFiles(type: FileType.image)
+      : FilePicker.pickFiles(type: FileType.any);
+
+  /// Lets the user choose a folder (where the device allows reading it).
+  Future<String?> pickFolder() => FilePicker.getDirectoryPath();
+
+  /// Turns picked files into page images inside [dir] (archives are
+  /// extracted, PDFs rendered) WITHOUT adding anything to a project, so the
+  /// user can preview, select and reorder them first.
+  Future<List<StagedPage>> stagePicked(List<PlatformFile> files, Directory dir,
+      List<String> skipped, {ImportProgress? onProgress}) async {
+    final out = <StagedPage>[];
+    final sorted = [...files]..sort((a, b) => naturalCompare(a.name, b.name));
+    int i = 0;
+    for (final f in sorted) {
+      i++;
+      onProgress?.call(i, sorted.length, f.name);
+      final ext = _ext(f.name);
+      if (!imageExtensions.contains(ext) && !const {'zip', 'cbz', 'pdf'}.contains(ext)) {
+        skipped.add(f.name);
+        continue;
+      }
+      try {
+        final staged = await _stageInto(f, dir);
+        out.addAll(await _expand(staged, f.name, dir, skipped, onProgress));
+      } catch (e) {
+        skipped.add('${f.name} ($e)');
+      }
+    }
+    return out;
+  }
+
+  /// Pages from every image / archive / PDF directly inside [folder].
+  /// Throws a [FileSystemException] when Android does not allow reading it.
+  Future<List<StagedPage>> stageFolder(String folder, Directory dir, List<String> skipped,
+      {ImportProgress? onProgress}) async {
+    final entries = await Directory(folder)
+        .list()
+        .where((e) => e is File)
+        .cast<File>()
+        .where((f) {
+          final ext = _ext(f.path);
+          return imageExtensions.contains(ext) || const {'zip', 'cbz', 'pdf'}.contains(ext);
+        })
+        .toList();
+    entries.sort((a, b) => naturalCompare(a.path, b.path));
+    final out = <StagedPage>[];
+    int i = 0;
+    for (final f in entries) {
+      i++;
+      final name = f.path.split('/').last;
+      onProgress?.call(i, entries.length, name);
+      try {
+        final copy = File('${dir.path}/${DateTime.now().microsecondsSinceEpoch}_${name.replaceAll(RegExp(r'[^\w.\-]'), '_')}');
+        await f.copy(copy.path);
+        out.addAll(await _expand(copy, name, dir, skipped, onProgress));
+      } catch (e) {
+        skipped.add('$name ($e)');
+      }
+    }
+    return out;
+  }
+
+  Future<File> _stageInto(PlatformFile f, Directory dir) async {
+    final out = File(
+        '${dir.path}/${DateTime.now().microsecondsSinceEpoch}_${f.name.replaceAll(RegExp(r'[^\w.\-]'), '_')}');
+    final sink = out.openWrite();
+    await sink.addStream(f.readAsByteStream());
+    await sink.close();
+    return out;
+  }
+
+  Future<List<StagedPage>> _expand(File staged, String name, Directory dir, List<String> skipped,
+      ImportProgress? onProgress) async {
+    final ext = _ext(name);
+    if (imageExtensions.contains(ext)) return [StagedPage(staged, name)];
+    if (ext == 'zip' || ext == 'cbz') {
+      final outDir = '${staged.path}_x';
+      final zipPath = staged.path;
+      final names = await Isolate.run(() => _extractZip(zipPath, outDir));
+      names.sort((a, b) => naturalCompare(a.split('\u0000').first, b.split('\u0000').first));
+      await staged.delete();
+      if (names.isEmpty) skipped.add('$name: no images found');
+      return [
+        for (final e in names) StagedPage(File(e.split('\u0000')[1]), '$name › ${e.split('\u0000').first.split('/').last}'),
+      ];
+    }
+    if (ext == 'pdf') {
+      final bytes = await staged.readAsBytes();
+      final out = <StagedPage>[];
+      int i = 0;
+      await for (final raster in Printing.raster(bytes, dpi: 200)) {
+        i++;
+        onProgress?.call(i, 0, '$name $i');
+        final f = File('${staged.path}_p$i.png');
+        await f.writeAsBytes(await raster.toPng(), flush: true);
+        out.add(StagedPage(f, '$name › $i'));
+      }
+      await staged.delete();
+      return out;
+    }
+    skipped.add(name);
+    return [];
+  }
+
+  /// Adds [pages] to [ch] in exactly the given order (originals copied
+  /// bit-exact into the project).
+  Future<ImportResult> importStaged(Project p, Chapter ch, List<StagedPage> pages,
+      {ImportProgress? onProgress}) async {
+    final skipped = <String>[];
+    int i = 0;
+    for (final sp in pages) {
+      i++;
+      onProgress?.call(i, pages.length, sp.name);
+      try {
+        ch.pages.add(await _addImageFile(p, sp.file, _ext(sp.file.path)));
+      } catch (e) {
+        skipped.add('${sp.name} ($e)');
+      }
+    }
+    store.touch(p);
+    await store.saveNow(p);
+    return ImportResult(pages.length - skipped.length, skipped);
   }
 
   /// Replaces the image of an existing page; detection and edits are reset.

@@ -31,6 +31,9 @@ const llmPresets = <LlmPreset>[
       'http://192.168.1.10:11434/v1', 'qwen2.5:7b'),
 ];
 
+/// App appearance.
+enum ThemePref { system, dark, light }
+
 enum ArabicDialect { msaSimple, egyptian, levantine, gulf, msaFormal }
 
 /// Register of the Arabic dialogue.
@@ -59,6 +62,7 @@ class AppSettings extends ChangeNotifier {
   String llmModel = llmPresets.first.model;
   ArabicDialect dialect = ArabicDialect.msaSimple;
   ArabicRegister register = ArabicRegister.natural;
+  ThemePref themePref = ThemePref.dark;
 
   /// AI translator: analyse the whole scene (speakers, tone, story so far)
   /// before translating.
@@ -127,6 +131,8 @@ class AppSettings extends ChangeNotifier {
             : dialect == ArabicDialect.msaFormal
                 ? ArabicRegister.standard
                 : ArabicRegister.natural;
+    themePref = ThemePref.values.firstWhere((e) => e.name == j['theme'],
+        orElse: () => ThemePref.dark);
     deepContext = j['deepContext'] as bool? ?? true;
     aiReview = j['aiReview'] as bool? ?? true;
     arabicPunctuation = j['arPunct'] as bool? ?? true;
@@ -149,6 +155,7 @@ class AppSettings extends ChangeNotifier {
         'model': llmModel,
         'dialect': dialect.name,
         'register': register.name,
+        'theme': themePref.name,
         'deepContext': deepContext,
         'aiReview': aiReview,
         'arPunct': arabicPunctuation,
