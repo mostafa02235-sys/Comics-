@@ -70,7 +70,8 @@ void main() {
   });
 
   testWidgets('text too long for a tiny balloon is flagged, never shrunk below readable', (t) async {
-    final r = balloon(const Rect.fromLTWH(0, 0, 160, 90), 'OK', 'هذه جملة طويلة جداً لا يمكن أن تتسع أبداً داخل هذه الفقاعة الصغيرة جداً مهما حاولنا');
+    const long = 'هذه جملة طويلة جداً لا يمكن أن تتسع أبداً داخل هذه الفقاعة الصغيرة جداً مهما حاولنا';
+    final r = balloon(const Rect.fromLTWH(0, 0, 160, 90), 'NO WAY, I REFUSE!', '$long $long $long');
     final l = layoutOf(r);
     expect(l.fits, isFalse);
     expect(l.fontSize, closeTo(l.minReadable, 0.01));
