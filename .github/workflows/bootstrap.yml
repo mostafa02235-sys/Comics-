@@ -25,9 +25,15 @@ jobs:
       - name: Dump package APIs
         run: |
           PC="${PUB_CACHE:-$HOME/.pub-cache}/hosted/pub.dev"
-          for d in "$PC"/file_picker-* "$PC"/flutter_secure_storage-1* "$PC"/google_mlkit_translation-* "$PC"/google_mlkit_text_recognition-* "$PC"/printing-*; do
-            echo "=====PKG $d"
-            find "$d/lib" -name '*.dart' | grep -v -E '_web|web/|windows|linux|macos|darwin|ios' | while read f; do echo "=====FILE $f"; grep -n -E '^\s*(Future|Stream|static|class|abstract|enum|factory|final|const|[A-Z][A-Za-z<>?, ]* [a-z][A-Za-z]*\(|  [A-Za-z<>?]+ [a-z][A-Za-z]*;)' "$f" | head -150; done
-          done
-          for d in "$PC"/archive-4*; do grep -rn -E '(List<int>|Uint8List)\??\s+encode|class ArchiveFile|ArchiveFile\.|ArchiveFile\(|decodeBytes|get content|readBytes|bool get isFile|addFile' "$d/lib" | head -40; done
-          for d in "$PC"/image-4*; do grep -rn -E 'Uint8List get buffer|ByteBuffer get buffer|Image convert\(|Image\.fromBytes\(|Uint8List encodeJpg|Uint8List encodePng|Image\? decodeImage\(|Image copyCrop\(|Image copyResize\(|Uint8List toUint8List|enum ChannelOrder|Image\(\{' "$d/lib" | head -40; done
+          show(){ for f in "$@"; do echo "=====FILE $f"; grep -v -E '^\s*///?' "$f" | grep -v -E '^\s*$'; done; }
+          show $PC/file_picker-*/lib/src/file_picker.dart $PC/file_picker-*/lib/src/platform_file.dart
+          show $PC/google_mlkit_translation-*/lib/src/on_device_translator.dart | head -120
+          show $PC/google_mlkit_text_recognition-*/lib/src/text_recognizer.dart | head -200
+          grep -n -E 'factory InputImage|static InputImage|InputImage\.' $PC/google_mlkit_commons-*/lib/src/input_image.dart | head
+          show $PC/printing-*/lib/src/raster.dart
+          sed -n 240,265p $PC/printing-*/lib/src/printing.dart
+          grep -rn -E 'encode\(|encodeBytes\(|class ZipEncoder|class ZipDecoder|decodeBytes\(' $PC/archive-4*/lib/src/codecs/zip_encoder.dart $PC/archive-4*/lib/src/codecs/zip_decoder.dart
+          grep -n -E 'ArchiveFile[.(]|get content|readBytes|bool get isFile|  String name|Uint8List\? ' $PC/archive-4*/lib/src/archive/archive_file.dart | head -30
+          grep -n -E 'void add|addFile|class Archive ' $PC/archive-4*/lib/src/archive/archive.dart | head
+          grep -n -E 'Image\.fromBytes|Image convert\(|Uint8List getBytes|ByteBuffer get buffer|Image\(\{' -A4 $PC/image-4*/lib/src/image/image.dart | head -60
+          grep -n -E 'Future<String\?> read\(|Future<void> write\(|Future<void> delete\(|const FlutterSecureStorage\(' -A3 $PC/flutter_secure_storage-1*/lib/flutter_secure_storage.dart | head -30
