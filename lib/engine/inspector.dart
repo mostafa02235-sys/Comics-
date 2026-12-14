@@ -424,10 +424,16 @@ void runRestoreArea(RestoreArgs a) {
   final orig = Raster.decodeFile(a.originalPath);
   final cur = Raster.decodeFile(a.currentPath);
   final r = _clampRect(a.rect, orig);
-  for (int y = r.top.floor(); y < r.bottom.ceil() && y < orig.height; y++) {
-    final s = (y * orig.width + r.left.floor()) * 4;
-    final e = (y * orig.width + math.min(orig.width, r.right.ceil())) * 4;
-    cur.px.setRange(s, e, Uint8List.sublistView(orig.px, s, e));
+  final int x0 = r.left.floor().clamp(0, orig.width);
+  final int x1 = r.right.ceil().clamp(0, orig.width);
+  final int y0 = r.top.floor().clamp(0, orig.height);
+  final int y1 = r.bottom.ceil().clamp(0, orig.height);
+  if (x1 > x0) {
+    for (int y = y0; y < y1; y++) {
+      final int s = (y * orig.width + x0) * 4;
+      final int e = (y * orig.width + x1) * 4;
+      cur.px.setRange(s, e, Uint8List.sublistView(orig.px, s, e));
+    }
   }
   File(a.outPath).writeAsBytesSync(cur.encodePng());
 }

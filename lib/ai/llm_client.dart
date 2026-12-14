@@ -50,14 +50,10 @@ abstract class _HttpLlmClient extends LlmClient {
   final String model;
   final String apiKey;
   final http.Client _http;
-  final Duration timeout;
+  static const timeout = Duration(seconds: 150);
 
   _HttpLlmClient(
-      {required this.baseUrl,
-      required this.model,
-      required this.apiKey,
-      http.Client? httpClient,
-      this.timeout = const Duration(seconds: 150)})
+      {required this.baseUrl, required this.model, required this.apiKey, http.Client? httpClient})
       : _http = httpClient ?? http.Client();
 
   @override
