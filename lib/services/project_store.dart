@@ -85,6 +85,9 @@ class ProjectStore extends ChangeNotifier {
 
   Future<void> delete(Project p) async {
     _pendingSaves.remove(p.id)?.cancel();
+    try {
+      await _saving[p.id];
+    } catch (_) {}
     projects.removeWhere((e) => e.id == p.id);
     notifyListeners();
     final d = projectDir(p.id);
@@ -97,27 +100,49 @@ class ProjectStore extends ChangeNotifier {
     _pendingSaves[p.id]?.cancel();
     _pendingSaves[p.id] = Timer(delay, () {
       _pendingSaves.remove(p.id);
-      saveNow(p);
+      saveNow(p).catchError((Object e) => debugPrint('Autosave failed: $e'));
     });
     notifyListeners();
   }
 
+  /// Writes every pending change and waits for saves already in progress.
   Future<void> flushAll() async {
     final ids = _pendingSaves.keys.toList();
     for (final id in ids) {
       _pendingSaves.remove(id)?.cancel();
       final p = byId(id);
-      if (p != null) await saveNow(p);
+      if (p != null) saveNow(p).ignore();
+    }
+    final inflight = _saving.values.toList();
+    for (final f in inflight) {
+      try {
+        await f;
+      } catch (_) {}
     }
   }
 
+  final Map<String, Future<void>> _saving = {};
+
+  /// Saves are serialised per project so an older snapshot can never
+  /// overwrite a newer one and readers never see a half-finished save.
+  Future<void> saveNow(Project p) {
+    final prev = _saving[p.id] ?? Future<void>.value();
+    final next = prev.catchError((Object _) {}).then((_) => _write(p));
+    _saving[p.id] = next;
+    next.whenComplete(() {
+      if (identical(_saving[p.id], next)) _saving.remove(p.id);
+    }).ignore();
+    return next;
+  }
+
   /// Atomic write: temp file + rename, keeping the previous file as backup.
-  Future<void> saveNow(Project p) async {
+  Future<void> _write(Project p) async {
     final dir = projectDir(p.id);
     await dir.create(recursive: true);
+    final json = jsonEncode(p.toJson());
     final f = File('${dir.path}/project.json');
     final tmp = File('${dir.path}/project.json.tmp');
-    await tmp.writeAsString(jsonEncode(p.toJson()), flush: true);
+    await tmp.writeAsString(json, flush: true);
     if (await f.exists()) {
       try {
         await f.copy('${dir.path}/project.json.bak');

@@ -845,6 +845,7 @@ class _LetterPanelState extends State<_LetterPanel> {
           ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
+            key: ValueKey('font_${r.id}_${s.fontFamily}'),
             initialValue: fontInfo(s.fontFamily).family,
             isDense: true,
             decoration: InputDecoration(labelText: context.tr('font'), isDense: true),
