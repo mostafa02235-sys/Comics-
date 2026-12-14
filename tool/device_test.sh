@@ -13,6 +13,8 @@ mkdir -p screenshots
 # which occasionally stalls; one retry tells a flaky network from a real bug.
 if ! flutter test integration_test/app_flow_test.dart -d emulator-5554 --reporter expanded; then
   echo "::warning::Integration test failed once; retrying (model download can be slow on CI)"
+  echo "== device log (last lines)"
+  adb logcat -d -t 400 2>/dev/null | grep -iE "flutter|comics|AndroidRuntime|lowmemory|lmkd|kill|crash|ANR" | tail -60 || true
   flutter test integration_test/app_flow_test.dart -d emulator-5554 --reporter expanded
 fi
 

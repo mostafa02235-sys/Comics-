@@ -238,41 +238,22 @@ class _RimPainter extends CustomPainter {
   bool shouldRepaint(_RimPainter old) => old.radius != radius;
 }
 
-/// Slowly drifting soft colour glows behind the AMOLED black screens.
-class AuroraBackground extends StatefulWidget {
+/// Soft colour glows behind the AMOLED black screens. Painted once (no
+/// continuous animation) so it costs no battery and no frames while idle.
+class AuroraBackground extends StatelessWidget {
   final Widget child;
   final double intensity;
   const AuroraBackground({super.key, required this.child, this.intensity = 1});
-  @override
-  State<AuroraBackground> createState() => _AuroraBackgroundState();
-}
-
-class _AuroraBackgroundState extends State<AuroraBackground> with SingleTickerProviderStateMixin {
-  late final AnimationController _a =
-      AnimationController(vsync: this, duration: const Duration(seconds: 28))..repeat();
-
-  @override
-  void dispose() {
-    _a.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     return Stack(children: [
       Positioned.fill(
         child: RepaintBoundary(
-          child: reduce
-              ? CustomPaint(painter: _AuroraPainter(0.2, widget.intensity))
-              : AnimatedBuilder(
-                  animation: _a,
-                  builder: (_, _) =>
-                      CustomPaint(painter: _AuroraPainter(_a.value, widget.intensity)),
-                ),
+          child: CustomPaint(painter: _AuroraPainter(0.12, intensity)),
         ),
       ),
-      Positioned.fill(child: widget.child),
+      Positioned.fill(child: child),
     ]);
   }
 }
