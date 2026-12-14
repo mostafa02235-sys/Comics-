@@ -3,10 +3,17 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
+import 'page_doctor.dart';
 import 'page_processor.dart';
 import 'translation_service.dart';
 
-enum BatchStep { detect, translate, clean, letter }
+/// Stages of the chapter pipeline:
+/// detect (analyse image, find text & balloons) → translate (scene + full
+/// context, page image for vision models) → clean (remove text, rebuild
+/// artwork, quality check, second pass / online service) → letter (insert
+/// Arabic on the transparent text layer, fit check) → inspect (restoration
+/// and placement quality, automatic repairs, report).
+enum BatchStep { detect, translate, clean, letter, inspect }
 
 enum PageRunState { waiting, running, done, failed, skipped }
 
@@ -14,6 +21,9 @@ class PageRunInfo {
   PageRunState state = PageRunState.waiting;
   BatchStep? step;
   String? error;
+
+  /// Problems that did not stop the page but need the user's attention.
+  final List<String> warnings = [];
 }
 
 /// Runs the whole chapter workflow page by page:
@@ -88,6 +98,8 @@ class BatchController extends ChangeNotifier {
         return page.currentCleanFile == null;
       case BatchStep.letter:
         return page.stage != PageStage.lettered;
+      case BatchStep.inspect:
+        return true;
     }
   }
 
@@ -109,7 +121,8 @@ class BatchController extends ChangeNotifier {
         if (_cancel) break;
         pi
           ..state = PageRunState.running
-          ..error = null;
+          ..error = null
+          ..warnings.clear();
         notifyListeners();
         for (final s in order) {
           await _gate();
@@ -129,9 +142,32 @@ class BatchController extends ChangeNotifier {
                   await processor.translate(p, page,
                       force: redo, previousLines: context, provider: provider);
                 case BatchStep.clean:
-                  await processor.autoClean(p, page);
+                  final rep = await processor.autoClean(p, page);
+                  final left = rep.defects.length - rep.aiRestored;
+                  if (left > 0) pi.warnings.add('clean: $left areas need a manual check');
+                  if (rep.aiError != null) pi.warnings.add('restore: ${rep.aiError}');
                 case BatchStep.letter:
+                  // Insert Arabic on the transparent text layer and check
+                  // that every line fits its balloon.
+                  final unfit = PageDoctor.fitPage(page);
+                  if (unfit.isNotEmpty) {
+                    pi.warnings.add('letter: ${unfit.length} bubbles are too small for their text');
+                  }
                   processor.markLettered(p, page);
+                case BatchStep.inspect:
+                  final doctor = PageDoctor(processor);
+                  final found = await doctor.inspect(p, page);
+                  final fixable = found.where((i) => i.autoFix && !i.needsTranslator).toList();
+                  if (fixable.isNotEmpty) {
+                    final rep = await doctor.repair(p, page, issues: fixable);
+                    if (rep.error != null) pi.warnings.add('inspect: ${rep.error}');
+                  }
+                  final remaining = (await doctor.inspect(p, page))
+                      .where((i) => i.severity == IssueSeverity.error)
+                      .toList();
+                  if (remaining.isNotEmpty) {
+                    pi.warnings.add('inspect: ${remaining.length} problems need attention (AI Inspect)');
+                  }
               }
             }
           } catch (e) {

@@ -24,6 +24,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _model;
   late final TextEditingController _key;
   late final TextEditingController _notes;
+  late final TextEditingController _restoreKey;
   bool _showKey = false;
 
   @override
@@ -34,6 +35,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _model = TextEditingController(text: s.llmModel);
     _key = TextEditingController(text: s.apiKey ?? '');
     _notes = TextEditingController(text: s.translatorNotes);
+    _restoreKey = TextEditingController(text: s.restoreKey ?? '');
     _checkModel();
   }
 
@@ -43,6 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _model.dispose();
     _key.dispose();
     _notes.dispose();
+    _restoreKey.dispose();
     super.dispose();
   }
 
@@ -350,6 +353,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: s.aiReview,
                 onChanged: (v) => s.update((s) => s.aiReview = v),
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(context.tr('useVision')),
+                subtitle: Text(context.tr('useVisionHint'),
+                    style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+                value: s.useVision,
+                onChanged: (v) => s.update((s) => s.useVision = v),
+              ),
             ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -393,6 +404,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   hintText: context.tr('translatorNotesHint')),
               onChanged: (v) => s.update((s) => s.translatorNotes = v),
             ),
+            const SizedBox(height: 12),
+            // Saved translation styles.
+            Row(children: [
+              Expanded(child: Text(context.tr('savedStyles'), style: const TextStyle(fontWeight: FontWeight.w700))),
+              TextButton.icon(
+                onPressed: () async {
+                  final name = await promptText(context,
+                      title: context.tr('saveStyle'), hint: context.tr('styleNameHint'));
+                  if (name != null && name.trim().isNotEmpty) {
+                    s.savePreset(name.trim());
+                    if (context.mounted) showMessage(context, context.tr('styleSaved'));
+                  }
+                },
+                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                label: Text(context.tr('saveStyle')),
+              ),
+            ]),
+            if (s.stylePresets.isEmpty)
+              Text(context.tr('savedStylesHint'), style: TextStyle(color: AppColors.textDim, fontSize: 12))
+            else
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final pr in s.stylePresets)
+                  InputChip(
+                    label: Text(pr.name),
+                    avatar: const Icon(Icons.style_outlined, size: 16),
+                    onPressed: () {
+                      s.applyPreset(pr);
+                      _notes.text = pr.notes;
+                      showMessage(context, context.tr('styleApplied'));
+                    },
+                    onDeleted: () => s.deletePreset(pr),
+                  ),
+              ]),
             const SizedBox(height: 10),
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -402,6 +446,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const GlossaryScreen())),
             ),
+          ]),
+          _section(icon: Icons.auto_fix_high_rounded, context.tr('imageRestoration'), [
+            Text(context.tr('imageRestorationHint'),
+                style: TextStyle(color: AppColors.textDim, fontSize: 12.5, height: 1.45)),
+            const SizedBox(height: 10),
+            SegmentedButton<RestoreEngine>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(
+                    value: RestoreEngine.onDevice,
+                    icon: const Icon(Icons.phone_android_rounded, size: 18),
+                    label: Text(context.tr('restoreOnDevice'))),
+                ButtonSegment(
+                    value: RestoreEngine.stability,
+                    icon: const Icon(Icons.cloud_outlined, size: 18),
+                    label: Text(context.tr('restoreStability'))),
+              ],
+              selected: {s.restoreEngine},
+              onSelectionChanged: (v) => s.update((s) => s.restoreEngine = v.first),
+            ),
+            if (s.restoreEngine == RestoreEngine.stability) ...[
+              const SizedBox(height: 10),
+              Text(context.tr('restoreStabilityHint'),
+                  style: TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.45)),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _restoreKey,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: context.tr('restoreKey'),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.save_outlined),
+                    tooltip: context.tr('save'),
+                    onPressed: () async {
+                      await s.setRestoreKey(_restoreKey.text);
+                      if (context.mounted) showMessage(context, context.tr('keySaved'));
+                    },
+                  ),
+                ),
+                onSubmitted: (v) => s.setRestoreKey(v),
+              ),
+            ],
           ]),
           _section(icon: Icons.info_outline_rounded, context.tr('aboutFeatures'), [
             _feature(context, Icons.wifi_off_rounded, AppColors.success, 'featOffline'),

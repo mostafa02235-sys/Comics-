@@ -186,11 +186,18 @@ class _BatchScreenState extends State<BatchScreen> {
                     info?.error ??
                         (state == PageRunState.running && info?.step != null
                             ? _stepLabel(context, info!.step!)
-                            : context.tr('stage_${page.stage.name}')),
-                    maxLines: 3,
+                            : [
+                                context.tr('stage_${page.stage.name}'),
+                                ...?info?.warnings.map((w) => '⚠ $w'),
+                              ].join('\n')),
+                    maxLines: 4,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        color: info?.error != null ? AppColors.danger : AppColors.textDim,
+                        color: info?.error != null
+                            ? AppColors.danger
+                            : (info?.warnings.isNotEmpty ?? false)
+                                ? AppColors.warning
+                                : AppColors.textDim,
                         fontSize: 12),
                   ),
                   trailing: lead,

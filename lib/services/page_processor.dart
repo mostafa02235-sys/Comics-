@@ -1,12 +1,17 @@
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
+import '../ai/llm_client.dart' show AiException;
 import '../ai/project_memory.dart';
+import '../ai/restoration_provider.dart';
 import '../ai/translation_qa.dart';
 import '../engine/cleaner.dart';
 import '../engine/inspector.dart';
+import '../engine/raster.dart';
+import '../engine/restoration.dart';
 import '../engine/lettering.dart' as lettering;
 import '../models/models.dart';
 import 'ocr_service.dart';
@@ -57,10 +62,8 @@ class PageProcessor {
           ..strokeWidth = 3
           ..bold = false;
       case RegionType.other:
-        s
-          ..color = 0xFF000000
-          ..strokeColor = 0xFFFFFFFF
-          ..strokeWidth = 2;
+        // Plain transparent lettering; an outline can be added by hand.
+        s.color = 0xFF000000;
     }
     return s;
   }
@@ -140,10 +143,33 @@ class PageProcessor {
   }
 
   Future<TranslationContext> _context(Project p, ComicPage page, String allText,
-      {List<String> previousLines = const []}) async {
+      {List<String> previousLines = const [], bool withImage = false}) async {
     final mem = await memoryOf(p);
+    Uint8List? image;
+    if (withImage && settings.translator == TranslatorKind.llm && settings.useVision) {
+      try {
+        image = await pageJpeg(p, page);
+      } catch (_) {
+        image = null; // the text alone still works
+      }
+    }
     return TranslationContext(memory.termsIn(allText), previousLines, settings,
-        memory: mem, history: historyFor(p, page));
+        memory: mem, history: historyFor(p, page), pageImage: image);
+  }
+
+  /// Reduced JPEG of the original page (longest side ≤ 1280 px) for
+  /// vision-capable AI models. Made in a background isolate.
+  Future<Uint8List> pageJpeg(Project p, ComicPage page) {
+    final path = originalPath(p, page);
+    return Isolate.run(() {
+      var r = Raster.decodeFile(path);
+      final long = math.max(r.width, r.height);
+      if (long > 1280) {
+        final f = 1280 / long;
+        r = r.resized((r.width * f).round(), (r.height * f).round());
+      }
+      return r.encodeJpg(80);
+    });
   }
 
   Future<void> translate(Project p, ComicPage page,
@@ -177,11 +203,19 @@ class PageProcessor {
       final prov = provider ?? buildProvider(settings);
       try {
         final ctx = await _context(p, page, todo.map((e) => e.text).join(' '),
-            previousLines: previousLines);
+            previousLines: previousLines, withImage: true);
         final res = await prov.translate(todo, ctx);
         for (final r in targets) {
           final o = res[r.id];
-          if (o == null || o.translation.trim().isEmpty) continue;
+          if (o == null) continue;
+          if (o.artwork && r.type != RegionType.sfx) {
+            // Part of the drawing (sign, logo…): keep the original artwork.
+            r.translate = false;
+            r.clean = false;
+            r.qaNotes = ['artwork'];
+            continue;
+          }
+          if (o.translation.trim().isEmpty) continue;
           r.translation = postProcessArabic(o.translation, settings);
           r.alternatives = o.alternatives.map((a) => postProcessArabic(a, settings)).toList();
           if (o.speaker.isNotEmpty) r.speaker = o.speaker;
@@ -316,11 +350,14 @@ class PageProcessor {
     return ratio.clamp(0.3, 0.95);
   }
 
-  /// Stores a translation the user confirmed or edited.
-  Future<void> approveLine(Project p, TextRegion r) async {
+  /// Stores a translation the user confirmed or edited. When [before] (the
+  /// machine version) differs, the edit is kept as a correction example.
+  Future<void> approveLine(Project p, TextRegion r, {String? before}) async {
     if (r.sourceText.trim().isEmpty || r.translation.trim().isEmpty) return;
     memory.remember(r.sourceText, r.translation);
-    (await memoryOf(p)).rememberLine(r.sourceText, r.translation, approved: true);
+    final mem = await memoryOf(p);
+    mem.rememberLine(r.sourceText, r.translation, approved: true);
+    if (before != null) mem.addCorrection(r.sourceText, before, r.translation);
   }
 
   /// Last translated lines of a page (context for the next page).
@@ -348,6 +385,50 @@ class PageProcessor {
   static CleanTarget targetOf(TextRegion r) =>
       CleanTarget(r.textRect, r.bubbleRect, r.fillColor != null);
 
+  /// Sends areas that still failed the on-device quality check to the
+  /// online restoration service (only small crops, never the whole page)
+  /// and blends the results into [outAbs]. Returns the updated report.
+  Future<CleanReport> _onlineRestore(Project p, ComicPage page, String outAbs, CleanReport rep) async {
+    if (settings.restoreEngine != RestoreEngine.stability || rep.defects.isEmpty) return rep;
+    if (!settings.hasRestoreKey) {
+      return rep.copyWith(aiError: 'No API key for the AI restoration service (Settings → Image restoration).');
+    }
+    final dir = await Directory('${store.projectDir(p.id).path}/tmp_restore_${DateTime.now().microsecondsSinceEpoch}')
+        .create(recursive: true);
+    final provider = StabilityEraseProvider(settings.restoreKey!);
+    try {
+      final orig = originalPath(p, page);
+      final holes = rep.defects;
+      final dirPath = dir.path;
+      final crops = await Isolate.run(() => makeRestoreCrops(CropArgs(orig, holes, dirPath)));
+      final results = <String?>[];
+      String? error;
+      for (int i = 0; i < crops.length; i++) {
+        try {
+          final out = await provider.erase(
+              await File(crops[i].imagePath).readAsBytes(), await File(crops[i].maskPath).readAsBytes());
+          final f = File('$dirPath/crop_${i}_out.png');
+          await f.writeAsBytes(out);
+          results.add(f.path);
+        } on AiException catch (e) {
+          error ??= e.message;
+          results.add(null);
+          if (e.message.contains('rejected') || e.message.contains('credits')) break;
+        }
+      }
+      while (results.length < crops.length) {
+        results.add(null);
+      }
+      final done = await Isolate.run(() => pasteRestoredCrops(PasteArgs(outAbs, crops, results)));
+      return rep.copyWith(aiRestored: done, aiError: error);
+    } finally {
+      provider.close();
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
+    }
+  }
+
   /// Removes the English text of all regions marked "clean". Always starts
   /// from the untouched original, which is never overwritten. Every cleaned
   /// area is re-checked and leftover lettering is removed automatically.
@@ -357,8 +438,9 @@ class PageProcessor {
     final out = store.abs(p, rel);
     final base = originalPath(p, page);
     await File(out).parent.create(recursive: true);
-    final report = await Isolate.run(
+    var report = await Isolate.run(
         () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: base)));
+    report = await _onlineRestore(p, page, out, report);
     _pushVersion(page, rel);
     if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
     store.touch(p);
@@ -374,8 +456,9 @@ class PageProcessor {
     final base = displayPath(p, page);
     final orig = originalPath(p, page);
     await File(out).parent.create(recursive: true);
-    final report = await Isolate.run(
+    var report = await Isolate.run(
         () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: orig)));
+    report = await _onlineRestore(p, page, out, report);
     _pushVersion(page, rel);
     if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
     store.touch(p);

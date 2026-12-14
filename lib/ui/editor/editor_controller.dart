@@ -158,6 +158,15 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Shows restoration version [i] (-1 = the original image). Undoable.
+  void selectVersion(int i) {
+    final k = i.clamp(-1, page.cleanVersions.length - 1);
+    if (k == page.cleanIndex) return;
+    checkpoint();
+    page.cleanIndex = k;
+    changed();
+  }
+
   EditorMode _beforeCompare = EditorMode.letter;
 
   /// Before/after view on and off, returning to the previous workspace.
@@ -411,7 +420,12 @@ class EditorController extends ChangeNotifier {
         return n;
       });
 
+  /// Machine translation of each region before the user started editing it
+  /// (kept as a correction example when the edit is approved).
+  final Map<String, String> _beforeEdit = {};
+
   void setTranslation(TextRegion r, String text) {
+    if (r.translation.trim().isNotEmpty) _beforeEdit.putIfAbsent(r.id, () => r.translation);
     r.translation = text;
     if (page.stage.index < PageStage.translated.index && text.trim().isNotEmpty) {
       page.stage = PageStage.translated;
@@ -423,7 +437,8 @@ class EditorController extends ChangeNotifier {
   void approve(TextRegion r) {
     if (r.sourceText.trim().isNotEmpty && r.translation.trim().isNotEmpty) {
       r.qaNotes = [];
-      processor.approveLine(project, r);
+      final before = _beforeEdit.remove(r.id);
+      processor.approveLine(project, r, before: before != r.translation ? before : null);
     }
   }
 
@@ -468,7 +483,7 @@ class EditorController extends ChangeNotifier {
           }
           issues = [];
           changed();
-          return CleanReport(rep.cleaned, rep.inpainted, rep.repaired + extra);
+          return rep.copyWith(repaired: rep.repaired + extra);
         });
       });
 

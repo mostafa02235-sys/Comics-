@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -22,12 +23,15 @@ abstract class LlmClient {
   String get label;
 
   /// Returns the model's text reply.
+  /// [image] (JPEG) is attached for vision-capable models; a model that
+  /// cannot read images gets the text alone.
   Future<String> complete({
     required String system,
     required String user,
     double temperature = 0.5,
     bool json = true,
     int maxTokens = 4096,
+    Uint8List? image,
   });
 
   void close();
@@ -132,6 +136,7 @@ class OpenAiCompatibleClient extends _HttpLlmClient {
       {required super.baseUrl, required super.model, required super.apiKey, super.httpClient});
 
   bool _jsonModeUnsupported = false;
+  bool _visionUnsupported = false;
 
   @override
   Future<String> complete({
@@ -140,33 +145,54 @@ class OpenAiCompatibleClient extends _HttpLlmClient {
     double temperature = 0.5,
     bool json = true,
     int maxTokens = 4096,
+    Uint8List? image,
   }) async {
     _requireKey();
     final uri = Uri.parse('$_base/chat/completions');
-    Map<String, dynamic> body(bool jsonMode) => {
+    Map<String, dynamic> body(bool jsonMode, bool withImage) => {
           'model': model,
           'temperature': temperature,
           'max_tokens': maxTokens,
           if (jsonMode) 'response_format': {'type': 'json_object'},
           'messages': [
             {'role': 'system', 'content': system},
-            {'role': 'user', 'content': user},
+            {
+              'role': 'user',
+              'content': withImage
+                  ? [
+                      {'type': 'text', 'text': user},
+                      {
+                        'type': 'image_url',
+                        'image_url': {'url': 'data:image/jpeg;base64,${base64Encode(image!)}'},
+                      },
+                    ]
+                  : user,
+            },
           ],
         };
     final headers = {if (apiKey.isNotEmpty) 'Authorization': 'Bearer $apiKey'};
-    Map<String, dynamic> res;
-    final useJson = json && !_jsonModeUnsupported;
-    try {
-      res = await _post(uri, headers, body(useJson));
-    } on AiException catch (e) {
-      // Some servers do not know response_format; the prompt asks for JSON anyway.
-      if (useJson && e.message.contains(' 400') ) {
-        _jsonModeUnsupported = true;
-        res = await _post(uri, headers, body(false));
-      } else {
-        rethrow;
+    var useJson = json && !_jsonModeUnsupported;
+    var useImage = image != null && !_visionUnsupported;
+    Map<String, dynamic>? res;
+    for (int attempt = 0; attempt < 3 && res == null; attempt++) {
+      try {
+        res = await _post(uri, headers, body(useJson, useImage));
+      } on AiException catch (e) {
+        if (!e.message.contains(' 400')) rethrow;
+        // Some servers/models know neither response_format nor images.
+        final m = e.message.toLowerCase();
+        if (useImage && (m.contains('image') || m.contains('vision') || m.contains('multimodal') || !useJson)) {
+          _visionUnsupported = true;
+          useImage = false;
+        } else if (useJson) {
+          _jsonModeUnsupported = true;
+          useJson = false;
+        } else {
+          rethrow;
+        }
       }
     }
+    if (res == null) throw AiException('The AI service rejected the request.');
     try {
       final choice = (res['choices'] as List).first as Map;
       return (choice['message'] as Map)['content'].toString();
@@ -187,6 +213,7 @@ class AnthropicClient extends _HttpLlmClient {
     double temperature = 0.5,
     bool json = true,
     int maxTokens = 4096,
+    Uint8List? image,
   }) async {
     _requireKey();
     final res = await _post(
@@ -198,7 +225,17 @@ class AnthropicClient extends _HttpLlmClient {
         'temperature': temperature,
         'system': system,
         'messages': [
-          {'role': 'user', 'content': user},
+          {
+            'role': 'user',
+            'content': [
+              if (image != null)
+                {
+                  'type': 'image',
+                  'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64Encode(image)},
+                },
+              {'type': 'text', 'text': user},
+            ],
+          },
         ],
       },
     );

@@ -5,6 +5,7 @@ import 'dart:ui' show Rect, Offset;
 
 import 'inspector.dart' show verifyAndRepair;
 import 'raster.dart';
+import 'restoration.dart';
 
 /// Region to clean, in original image pixels.
 class CleanTarget {
@@ -31,7 +32,32 @@ class CleanReport {
 
   /// Areas where leftover lettering was found and removed by the re-check.
   final int repaired;
-  const CleanReport(this.cleaned, this.inpainted, [this.repaired = 0]);
+
+  /// Parts rebuilt from the surrounding artwork (texture reconstruction).
+  final int reconstructed;
+
+  /// Parts rebuilt a second time because the quality check found a defect.
+  final int retries;
+
+  /// Areas that still failed the quality check (candidates for the AI
+  /// restoration service or manual correction).
+  final List<Rect> defects;
+
+  /// Areas rebuilt by the online restoration service, and its error if any.
+  final int aiRestored;
+  final String? aiError;
+
+  const CleanReport(this.cleaned, this.inpainted,
+      [this.repaired = 0,
+      this.reconstructed = 0,
+      this.retries = 0,
+      this.defects = const [],
+      this.aiRestored = 0,
+      this.aiError]);
+
+  CleanReport copyWith({int? repaired, int? aiRestored, String? aiError}) => CleanReport(
+      cleaned, inpainted, repaired ?? this.repaired, reconstructed, retries, defects,
+      aiRestored ?? this.aiRestored, aiError ?? this.aiError);
 }
 
 
@@ -185,7 +211,7 @@ void dilateMask(InkMask mask, int radius) {
 /// Only pixels that contrast with the local background AND look like
 /// lettering are removed: balloon borders / panel lines crossing the box and
 /// large artwork blobs reaching into it are kept (see [dropArtworkComponents]).
-bool cleanRegion(Raster ras, CleanTarget t, {int extraDilate = 0}) {
+bool cleanRegion(Raster ras, CleanTarget t, {int extraDilate = 0, RestoreStats? stats}) {
   final text = t.textRect.intersect(
       Rect.fromLTWH(0, 0, ras.width.toDouble(), ras.height.toDouble()));
   if (text.width < 2 || text.height < 2) return false;
@@ -214,12 +240,10 @@ bool cleanRegion(Raster ras, CleanTarget t, {int extraDilate = 0}) {
   // Grow the mask to swallow anti-aliased letter edges.
   final lineGuess = math.min(text.height, 60.0);
   dilateMask(mask, math.max(2, (lineGuess * 0.07).round()) + extraDilate);
-  if (flat) {
-    fillMask(ras, mask, br, bg, bb);
-    return false;
-  }
-  inpaintMask(ras, mask);
-  return true;
+  // Rebuild the removed lettering from its surroundings (flat balloon
+  // colour, gradient or real texture), with a quality check per part.
+  restoreMasked(ras, mask, stats: stats);
+  return !flat;
 }
 
 void fillMask(Raster ras, InkMask mask, int r, int g, int b) {
@@ -406,7 +430,7 @@ void applyStroke(Raster ras, Raster? original, BrushStroke s) {
   final mask = strokeMask(ras, s);
   switch (s.mode) {
     case BrushMode.heal:
-      inpaintMask(ras, mask);
+      restoreMasked(ras, mask);
     case BrushMode.paint:
       final a = (s.color >> 24) & 0xFF;
       final cr = (s.color >> 16) & 0xFF;
@@ -449,18 +473,20 @@ class AutoCleanArgs {
 
 CleanReport runAutoClean(AutoCleanArgs a) {
   final ras = Raster.decodeFile(a.basePath);
+  final stats = RestoreStats();
   int inpainted = 0;
   for (final t in a.targets) {
-    if (cleanRegion(ras, t)) inpainted++;
+    if (cleanRegion(ras, t, stats: stats)) inpainted++;
   }
   int repaired = 0;
   final vp = a.verifyAgainst;
   if (vp != null) {
     final orig = vp == a.basePath ? null : Raster.decodeFile(vp);
-    repaired = verifyAndRepair(ras, orig ?? Raster.decodeFile(a.basePath), a.targets);
+    repaired = verifyAndRepair(ras, orig ?? Raster.decodeFile(a.basePath), a.targets, stats: stats);
   }
   File(a.outPath).writeAsBytesSync(ras.encodePng());
-  return CleanReport(a.targets.length, inpainted, repaired);
+  return CleanReport(a.targets.length, inpainted, repaired, stats.texture, stats.retries,
+      List.of(stats.defects));
 }
 
 class StrokeArgs {

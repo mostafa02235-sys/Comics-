@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_translation/google_mlkit_translation.dart';
@@ -220,8 +221,12 @@ class TranslationOutput {
   /// Problems found by the review (already fixed in [translation]).
   final List<String> notes;
 
+  /// The vision model judged this text to be part of the artwork (a sign,
+  /// logo or background writing) rather than dialogue.
+  final bool artwork;
+
   const TranslationOutput(this.translation, this.alternatives,
-      {this.speaker = '', this.score, this.notes = const []});
+      {this.speaker = '', this.score, this.notes = const [], this.artwork = false});
 }
 
 /// A line of earlier dialogue, given to the translator as context.
@@ -243,8 +248,11 @@ class TranslationContext {
   /// Dialogue of the previous pages with the Arabic chosen for it.
   final List<ContextLine> history;
 
+  /// Reduced JPEG of the page for vision-capable AI models (optional).
+  final Uint8List? pageImage;
+
   const TranslationContext(this.glossary, this.previousLines, this.settings,
-      {this.memory, this.history = const []});
+      {this.memory, this.history = const [], this.pageImage});
 
   bool get notesInArabic => settings.localeCode != 'en';
 }
@@ -446,6 +454,12 @@ String _memoryBlock(TranslationContext ctx) {
     b.writeln('TERMS (must be used exactly):');
     terms.forEach((k, v) => b.writeln('- $k → $v'));
   }
+  if (m != null && m.corrections.isNotEmpty) {
+    b.writeln("EDITOR'S CORRECTIONS (the human editor changed earlier machine lines like this — follow the same preferences):");
+    for (final c in m.corrections.reversed.take(12)) {
+      b.writeln('- ${c.source} :: ${c.machine}  →  ${c.corrected}');
+    }
+  }
   if (m != null && m.story.trim().isNotEmpty) {
     b.writeln('STORY SO FAR:');
     b.writeln(m.story.trim());
@@ -490,6 +504,9 @@ class AiTranslationProvider extends TranslationProvider {
       b.writeln('EXTRA INSTRUCTIONS FROM THE USER: ${s.translatorNotes.trim()}');
     }
     b.write(_memoryBlock(ctx));
+    if (ctx.pageImage != null) {
+      b.writeln('PAGE IMAGE: the comic page is attached. Look at it to see who says each balloon (balloon tails, faces), their expressions and gender, the setting and important objects. Use positions to match items to balloons. Set "artwork": true for an item whose text is part of the drawing (a sign, logo, label, background writing) and should stay untranslated; otherwise omit it.');
+    }
     final deep = s.deepContext;
     b.writeln('OUTPUT: reply with one JSON object only, no prose:');
     b.writeln('{');
@@ -498,7 +515,8 @@ class AiTranslationProvider extends TranslationProvider {
       b.writeln('  "characters": [{"name": "<English name>", "arabic": "<Arabic name>", "notes": "<short: personality, way of speaking, gender, relationships>"}],');
       b.writeln('  "terms": [{"source": "<recurring English term>", "arabic": "<Arabic>"}],');
     }
-    b.writeln('  "items": [{"id": "<id>", ${deep ? '"speaker": "<name or role>", "tone": "<emotion/intent>", ' : ''}"translation": "<best Arabic>", "alternatives": [${s.askAlternatives ? '"<different natural option>", "<another option>"' : ''}]}]');
+    b.writeln('  "items": [{"id": "<id>", ${deep ? '"speaker": "<name or role>", "tone": "<emotion/intent>", ' : ''}"translation": "<best Arabic>", "alternatives": [${s.askAlternatives ? '"<different natural option>", "<another option>"' : ''}]${ctx.pageImage != null ? ', "artwork": false' : ''}}]');
+    b.writeln('Also give, as the LAST alternative, a noticeably shorter version for small balloons when the best translation is long.');
     b.writeln('}');
     if (deep) {
       b.writeln('List in "characters" only people who appear or are named on this page (new ones, or new facts about known ones). "terms" only for names of places, groups, items, techniques or catch-phrases that will recur.');
@@ -595,7 +613,7 @@ class AiTranslationProvider extends TranslationProvider {
       ].where((a) => a.trim().isNotEmpty && a != finalText).toSet().take(3).toList();
       result[it.id] = _finish(
           TranslationOutput(finalText, alts,
-              speaker: d.speaker, score: r?.score, notes: r?.notes ?? const []),
+              speaker: d.speaker, score: r?.score, notes: r?.notes ?? const [], artwork: d.artwork),
           it,
           ctx);
     }
@@ -615,7 +633,7 @@ class AiTranslationProvider extends TranslationProvider {
       score = score == null ? qa.score : (score < qa.score ? score : qa.score);
       notes.addAll(qa.problems.map((p) => qaProblemLabel(p, ctx.notesInArabic)));
     }
-    return TranslationOutput(text, alts, speaker: o.speaker, score: score, notes: notes);
+    return TranslationOutput(text, alts, speaker: o.speaker, score: score, notes: notes, artwork: o.artwork);
   }
 
   static bool _hasArabic(String s) => RegExp(r'[ء-ي]').hasMatch(s);
@@ -627,6 +645,7 @@ class AiTranslationProvider extends TranslationProvider {
       user: _userMessage(items, ctx, review: false),
       temperature: 0.55,
       maxTokens: 8000,
+      image: ctx.pageImage,
     );
     final j = extractJsonObject(reply);
     final mem = ctx.memory;
@@ -652,6 +671,7 @@ class AiTranslationProvider extends TranslationProvider {
             .where((e) => e.isNotEmpty)
             .toList(),
         speaker: it['speaker']?.toString() ?? '',
+        artwork: it['artwork'] == true,
       );
     }
     return out;

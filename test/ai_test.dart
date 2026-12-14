@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:comics_studio/ai/llm_client.dart';
 import 'package:comics_studio/ai/project_memory.dart';
@@ -15,6 +16,7 @@ import 'package:http/testing.dart';
 class ScriptedLlm extends LlmClient {
   final List<String Function(String system, String user)> replies;
   final List<(String, String)> calls = [];
+  final List<Uint8List?> images = [];
   ScriptedLlm(this.replies);
   @override
   String get label => 'scripted';
@@ -24,8 +26,10 @@ class ScriptedLlm extends LlmClient {
       required String user,
       double temperature = 0.5,
       bool json = true,
-      int maxTokens = 4096}) async {
+      int maxTokens = 4096,
+      Uint8List? image}) async {
     calls.add((system, user));
+    images.add(image);
     if (calls.length > replies.length) throw AiException('no more replies');
     return replies[calls.length - 1](system, user);
   }

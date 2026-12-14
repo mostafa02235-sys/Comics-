@@ -225,19 +225,24 @@ class _PageCanvasState extends State<PageCanvas> {
               ? (d) => c.moveRegion(r, d.delta, layoutOnly: layoutMode)
               : null,
           onPanEnd: sel && interactive ? (_) => c.endGesture() : null,
+          // Transparent text layer: in the lettering workspace the Arabic
+          // text sits directly on the artwork — no fill and no box; only
+          // the selected text box shows a thin outline while editing.
           child: Container(
             decoration: BoxDecoration(
-              color: sel ? color.withValues(alpha: 0.12) : null,
-              border: Border.all(
-                  color: color.withValues(alpha: cleanMode ? 0.35 : (sel ? 1 : 0.75)),
-                  width: stroke),
+              color: sel && !layoutMode ? color.withValues(alpha: 0.12) : null,
+              border: layoutMode && !sel
+                  ? null
+                  : Border.all(
+                      color: color.withValues(alpha: cleanMode ? 0.35 : (sel ? (layoutMode ? 0.8 : 1) : 0.75)),
+                      width: layoutMode ? 1.2 / _scale : stroke),
               borderRadius: BorderRadius.circular(
                   r.type == RegionType.speech && !layoutMode ? rect.shortestSide * 0.2 : 2 / _scale),
             ),
           ),
         ),
       ));
-      if (!cleanMode && !layoutMode) {
+      if (c.mode == EditorMode.detect) {
         // Reading-order badge.
         final bs = 22 / _scale;
         out.add(Positioned(

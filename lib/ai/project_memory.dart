@@ -40,6 +40,17 @@ class LineEntry {
       : LineEntry(j.toString(), false);
 }
 
+/// A manual correction: what the machine wrote and what the editor chose.
+class Correction {
+  final String source;
+  final String machine;
+  final String corrected;
+  const Correction(this.source, this.machine, this.corrected);
+  Map<String, dynamic> toJson() => {'s': source, 'm': machine, 'c': corrected};
+  factory Correction.fromJson(Map<String, dynamic> j) =>
+      Correction(j['s'] as String? ?? '', j['m'] as String? ?? '', j['c'] as String? ?? '');
+}
+
 /// Persistent translation memory of one project: characters, relationships,
 /// terminology, the story so far and every translated line. Stored next to
 /// the project's pages in `memory.json` so it travels with the project.
@@ -50,6 +61,7 @@ class ProjectMemory extends ChangeNotifier {
   final List<CharacterEntry> characters = [];
   final List<TermEntry> terms = [];
   final Map<String, LineEntry> lines = {};
+  final List<Correction> corrections = [];
   String story = '';
 
   static const _maxStory = 1600;
@@ -79,6 +91,10 @@ class ProjectMemory extends ChangeNotifier {
     lines.clear();
     (j['lines'] as Map? ?? {}).forEach((k, v) => lines[k.toString()] = LineEntry.fromJson(v));
     story = j['story'] as String? ?? '';
+    corrections
+      ..clear()
+      ..addAll((j['corrections'] as List? ?? [])
+          .map((e) => Correction.fromJson((e as Map).cast<String, dynamic>())));
   }
 
   Map<String, dynamic> toJson() => {
@@ -87,6 +103,7 @@ class ProjectMemory extends ChangeNotifier {
         'terms': terms.map((t) => t.toJson()).toList(),
         'lines': lines.map((k, v) => MapEntry(k, v.toJson())),
         'story': story,
+        'corrections': corrections.map((c) => c.toJson()).toList(),
       };
 
   Timer? _timer;
@@ -144,6 +161,20 @@ class ProjectMemory extends ChangeNotifier {
 
   void forgetLine(String key) {
     if (lines.remove(key) != null) _changed();
+  }
+
+  /// Remembers how the editor corrected a machine translation; recent
+  /// corrections are shown to the AI as examples of the preferred style.
+  /// (This is prompt context, not model training.)
+  void addCorrection(String source, String machine, String corrected) {
+    final m = machine.trim(), c = corrected.trim();
+    if (m.isEmpty || c.isEmpty || m == c) return;
+    corrections.removeWhere((x) => key(x.source) == key(source));
+    corrections.add(Correction(source.trim(), m, c));
+    while (corrections.length > 80) {
+      corrections.removeAt(0);
+    }
+    _changed();
   }
 
   CharacterEntry? character(String name) {

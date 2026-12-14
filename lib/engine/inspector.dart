@@ -5,6 +5,7 @@ import 'dart:ui' show Offset, Rect;
 
 import 'cleaner.dart';
 import 'raster.dart';
+import 'restoration.dart';
 
 /// Pixel-level problems the inspector can find on an edited page.
 enum ImageFindingKind {
@@ -287,7 +288,7 @@ List<ImageFinding> runImageInspection(ImageInspectArgs a) {
 /// Second pass after automatic cleaning: finds lettering the first pass
 /// missed (faint anti-aliasing, letters touching the box edge) and removes
 /// it. Returns the number of areas repaired.
-int verifyAndRepair(Raster cur, Raster orig, List<CleanTarget> targets) {
+int verifyAndRepair(Raster cur, Raster orig, List<CleanTarget> targets, {RestoreStats? stats}) {
   int repaired = 0;
   for (final t in targets) {
     final m = remnantMask(cur, orig, t.textRect, t.bubbleRect, t.inBubble);
@@ -295,12 +296,7 @@ int verifyAndRepair(Raster cur, Raster orig, List<CleanTarget> targets) {
     final n = _count(m);
     if (n <= math.max(12, t.textRect.width * t.textRect.height * 0.002)) continue;
     dilateMask(m, 2);
-    final (br, bg, bb, flat) = _background(cur, _clampRect(t.textRect, cur), t.bubbleRect, t.inBubble);
-    if (flat) {
-      fillMask(cur, m, br, bg, bb);
-    } else {
-      inpaintMask(cur, m);
-    }
+    restoreMasked(cur, m, stats: stats);
     repaired++;
   }
   return repaired;
@@ -343,14 +339,7 @@ int runRepairs(RepairArgs a) {
         final m = remnantMask(cur, orig, op.rect, op.bubbleRect, op.inBubble);
         if (m == null) break;
         dilateMask(m, 2);
-        final (br, bg, bb, flat) = _background(orig, _clampRect(op.rect, orig), op.bubbleRect, op.inBubble);
-        if (flat) {
-          // Use the colour of the cleaned balloon so the patch matches.
-          final (cr, cg, cb, _) = _background(cur, _clampRect(op.rect, cur), op.bubbleRect, op.inBubble);
-          fillMask(cur, m, op.inBubble ? cr : br, op.inBubble ? cg : bg, op.inBubble ? cb : bb);
-        } else {
-          inpaintMask(cur, m);
-        }
+        restoreMasked(cur, m);
         applied++;
       case RepairKind.removeMarks:
         final rect = _clampRect(op.rect.inflate(2), cur);

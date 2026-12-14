@@ -255,31 +255,86 @@ class _TopBar extends StatelessWidget {
           active: c.mode == EditorMode.compare,
           onPressed: idle ? c.toggleCompare : null,
         ),
-        Tooltip(
-          message: context.tr('holdOriginal'),
-          child: GestureDetector(
-            onTapDown: (_) {
-              c.showOriginal = true;
-              c.refresh();
-            },
-            onTapUp: (_) {
-              c.showOriginal = false;
-              c.refresh();
-            },
-            onTapCancel: () {
-              c.showOriginal = false;
-              c.refresh();
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(9),
-              child: Icon(Icons.flip_rounded,
-                  size: 22, color: c.showOriginal ? AppColors.accent2 : AppColors.text),
-            ),
-          ),
+        ToolButton(
+          icon: Icons.layers_outlined,
+          tooltip: context.tr('layers'),
+          onPressed: idle ? () => showLayersSheet(context, c) : null,
         ),
       ]),
     );
   }
+}
+
+/// Non-destructive layers of the page: the untouched original, the
+/// restored image (with its history) and the transparent Arabic text layer.
+Future<void> showLayersSheet(BuildContext context, EditorController c) {
+  return showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) => ListenableBuilder(
+      listenable: c,
+      builder: (ctx, _) {
+        final versions = c.page.cleanVersions.length;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SectionHeader(context.tr('layers'), icon: Icons.layers_outlined),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.text_fields_rounded),
+                title: Text(context.tr('layerText')),
+                subtitle: Text(context.tr('layerTextHint'), style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+                value: c.showLettering,
+                onChanged: (v) {
+                  c.showLettering = v;
+                  c.refresh();
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.image_outlined),
+                title: Text(context.tr('layerOriginal')),
+                subtitle: Text(context.tr('layerOriginalHint'), style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+                value: c.showOriginal,
+                onChanged: (v) {
+                  c.showOriginal = v;
+                  c.refresh();
+                },
+              ),
+              const Divider(),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.auto_fix_high_rounded),
+                title: Text(context.tr('layerRestored')),
+                subtitle: Text(
+                    versions == 0
+                        ? context.tr('layerRestoredNone')
+                        : context.tr('versionOf')
+                            .replaceAll('{n}', '${c.page.cleanIndex + 1}')
+                            .replaceAll('{m}', '$versions'),
+                    style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+              ),
+              if (versions > 0)
+                Row(children: [
+                  Text(context.tr('original'), style: const TextStyle(fontSize: 12)),
+                  Expanded(
+                    child: Slider(
+                      min: -1,
+                      max: (versions - 1).toDouble(),
+                      divisions: versions,
+                      value: c.page.cleanIndex.toDouble(),
+                      onChanged: c.busy != null ? null : (v) => c.selectVersion(v.round()),
+                    ),
+                  ),
+                  Text(context.tr('latest'), style: const TextStyle(fontSize: 12)),
+                ]),
+              Text(context.tr('layersNote'), style: TextStyle(color: AppColors.textFaint, fontSize: 11.5)),
+            ]),
+          ),
+        );
+      },
+    ),
+  );
 }
 
 /// Bottom dock: the editor's workspaces.
@@ -811,8 +866,17 @@ class _CleanPanel extends StatelessWidget {
           return;
         }
         var msg = context.tr('cleanedN').replaceAll('{n}', '${rep.cleaned}');
-        if (rep.repaired > 0) msg += ' • ${context.tr('remnantsFixed').replaceAll('{n}', '${rep.repaired}')}';
-        showMessage(context, msg);
+        if (rep.reconstructed > 0) {
+          msg += ' • ${context.tr('reconstructedN').replaceAll('{n}', '${rep.reconstructed}')}';
+        }
+        if (rep.repaired + rep.retries > 0) {
+          msg += ' • ${context.tr('remnantsFixed').replaceAll('{n}', '${rep.repaired + rep.retries}')}';
+        }
+        if (rep.aiRestored > 0) msg += ' • ${context.tr('aiRestoredN').replaceAll('{n}', '${rep.aiRestored}')}';
+        final left = rep.defects.length - rep.aiRestored;
+        if (left > 0) msg += ' • ${context.tr('checkAreasN').replaceAll('{n}', '$left')}';
+        if (rep.aiError != null) msg += '\n${context.tr('aiRestoreFailed')}: ${rep.aiError}';
+        showMessage(context, msg, error: rep.aiError != null);
       });
 
   @override

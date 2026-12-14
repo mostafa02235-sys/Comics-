@@ -34,6 +34,29 @@ const llmPresets = <LlmPreset>[
 /// App appearance.
 enum ThemePref { system, dark, light }
 
+/// Where removed text is rebuilt.
+/// onDevice – the built-in restoration engine (offline);
+/// stability – on-device first, then Stability AI "Erase" for any area that
+///             still fails the quality check (online, needs an API key).
+enum RestoreEngine { onDevice, stability }
+
+/// A saved translation style the user can re-apply.
+class StylePreset {
+  final String name;
+  final ArabicRegister register;
+  final ArabicDialect dialect;
+  final String notes;
+  const StylePreset(this.name, this.register, this.dialect, this.notes);
+  Map<String, dynamic> toJson() =>
+      {'n': name, 'r': register.name, 'd': dialect.name, 'o': notes};
+  factory StylePreset.fromJson(Map<String, dynamic> j) => StylePreset(
+        j['n'] as String? ?? '',
+        ArabicRegister.values.firstWhere((e) => e.name == j['r'], orElse: () => ArabicRegister.natural),
+        ArabicDialect.values.firstWhere((e) => e.name == j['d'], orElse: () => ArabicDialect.msaSimple),
+        j['o'] as String? ?? '',
+      );
+}
+
 enum ArabicDialect { msaSimple, egyptian, levantine, gulf, msaFormal }
 
 /// Register of the Arabic dialogue.
@@ -54,6 +77,7 @@ class AppSettings extends ChangeNotifier {
   final File _file;
   static const _secure = FlutterSecureStorage();
   static const _apiKeyName = 'llm_api_key';
+  static const _restoreKeyName = 'restore_api_key';
 
   String localeCode = 'ar'; // 'ar', 'en' or 'system'
   TranslatorKind translator = TranslatorKind.onDevice;
@@ -63,6 +87,12 @@ class AppSettings extends ChangeNotifier {
   ArabicDialect dialect = ArabicDialect.msaSimple;
   ArabicRegister register = ArabicRegister.natural;
   ThemePref themePref = ThemePref.dark;
+  RestoreEngine restoreEngine = RestoreEngine.onDevice;
+
+  /// AI translator: send a reduced copy of the page image with the text so
+  /// the model can see speakers, expressions and the scene.
+  bool useVision = true;
+  List<StylePreset> stylePresets = [];
 
   /// AI translator: analyse the whole scene (speakers, tone, story so far)
   /// before translating.
@@ -107,6 +137,7 @@ class AppSettings extends ChangeNotifier {
     } catch (_) {}
     try {
       s._apiKey = await _secure.read(key: _apiKeyName);
+      s._restoreKey = await _secure.read(key: _restoreKeyName);
     } catch (_) {}
     return s;
   }
@@ -133,6 +164,13 @@ class AppSettings extends ChangeNotifier {
                 : ArabicRegister.natural;
     themePref = ThemePref.values.firstWhere((e) => e.name == j['theme'],
         orElse: () => ThemePref.dark);
+    restoreEngine = RestoreEngine.values.firstWhere((e) => e.name == j['restore'],
+        orElse: () => RestoreEngine.onDevice);
+    useVision = j['vision'] as bool? ?? true;
+    stylePresets = [
+      for (final e in (j['presets'] as List? ?? const []))
+        if (e is Map) StylePreset.fromJson(e.cast<String, dynamic>()),
+    ];
     deepContext = j['deepContext'] as bool? ?? true;
     aiReview = j['aiReview'] as bool? ?? true;
     arabicPunctuation = j['arPunct'] as bool? ?? true;
@@ -156,6 +194,9 @@ class AppSettings extends ChangeNotifier {
         'dialect': dialect.name,
         'register': register.name,
         'theme': themePref.name,
+        'restore': restoreEngine.name,
+        'vision': useVision,
+        'presets': stylePresets.map((e) => e.toJson()).toList(),
         'deepContext': deepContext,
         'aiReview': aiReview,
         'arPunct': arabicPunctuation,
@@ -176,6 +217,38 @@ class AppSettings extends ChangeNotifier {
       await _file.writeAsString(jsonEncode(_toJson()));
     } catch (_) {}
   }
+
+  String? _restoreKey;
+  String? get restoreKey => _restoreKey;
+  bool get hasRestoreKey => (_restoreKey ?? '').isNotEmpty;
+
+  Future<void> setRestoreKey(String? key) async {
+    final k = key?.trim() ?? '';
+    _restoreKey = k.isEmpty ? null : k;
+    if (k.isEmpty) {
+      await _secure.delete(key: _restoreKeyName);
+    } else {
+      await _secure.write(key: _restoreKeyName, value: k);
+    }
+    notifyListeners();
+  }
+
+  /// Saves the current translation style under [name] (replaces same name).
+  void savePreset(String name) => update((s) {
+        s.stylePresets = [
+          ...s.stylePresets.where((p) => p.name != name),
+          StylePreset(name, s.register, s.dialect, s.translatorNotes),
+        ];
+      });
+
+  void applyPreset(StylePreset p) => update((s) {
+        s.register = p.register;
+        s.dialect = p.dialect;
+        s.translatorNotes = p.notes;
+      });
+
+  void deletePreset(StylePreset p) =>
+      update((s) => s.stylePresets = s.stylePresets.where((x) => x.name != p.name).toList());
 
   Future<void> setApiKey(String? key) async {
     final k = key?.trim() ?? '';
