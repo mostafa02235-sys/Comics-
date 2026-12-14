@@ -11,27 +11,23 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: flutter --version
       - name: Create template and resolve packages
         run: |
           flutter create --org com.comics --project-name comics_studio --platforms android app_template
           cd app_template
           flutter pub add provider path_provider file_picker archive image pdf printing google_mlkit_text_recognition google_mlkit_translation flutter_secure_storage http
           flutter pub add flutter_localizations --sdk=flutter
-          cat pubspec.yaml
-          grep -A3 -E '^  (provider|path_provider|file_picker|archive|image|pdf|printing|google_mlkit_text_recognition|google_mlkit_translation|google_mlkit_commons|flutter_secure_storage|http):' pubspec.lock
-          flutter analyze || true
-      - name: Pack
+      - name: Dump template
         run: |
-          echo "FLUTTER_ROOT=$FLUTTER_ROOT PUB_CACHE=$PUB_CACHE"
-          tar czf template.tgz app_template
-          tar czf sdk.tgz -C "$(dirname "$FLUTTER_ROOT")" "$(basename "$FLUTTER_ROOT")"
-          PC="${PUB_CACHE:-$HOME/.pub-cache}"
-          tar czf pubcache.tgz -C "$PC" hosted
-          ls -la *.tgz
-      - uses: actions/upload-artifact@v4
-        with: { name: template, path: template.tgz }
-      - uses: actions/upload-artifact@v4
-        with: { name: sdk, path: sdk.tgz, compression-level: 0 }
-      - uses: actions/upload-artifact@v4
-        with: { name: pubcache, path: pubcache.tgz, compression-level: 0 }
+          cd app_template
+          find android -type f | grep -v '/res/' 
+          for f in android/settings.gradle.kts android/build.gradle.kts android/gradle.properties android/app/build.gradle.kts android/app/src/main/AndroidManifest.xml android/gradle/wrapper/gradle-wrapper.properties $(find android -name MainActivity.kt) analysis_options.yaml; do echo "=====FILE $f"; cat "$f"; done
+      - name: Dump package APIs
+        run: |
+          PC="${PUB_CACHE:-$HOME/.pub-cache}/hosted/pub.dev"
+          for d in "$PC"/file_picker-* "$PC"/flutter_secure_storage-1* "$PC"/google_mlkit_translation-* "$PC"/google_mlkit_text_recognition-* "$PC"/printing-*; do
+            echo "=====PKG $d"
+            find "$d/lib" -name '*.dart' | grep -v -E '_web|web/|windows|linux|macos|darwin|ios' | while read f; do echo "=====FILE $f"; grep -n -E '^\s*(Future|Stream|static|class|abstract|enum|factory|final|const|[A-Z][A-Za-z<>?, ]* [a-z][A-Za-z]*\(|  [A-Za-z<>?]+ [a-z][A-Za-z]*;)' "$f" | head -150; done
+          done
+          for d in "$PC"/archive-4*; do grep -rn -E '(List<int>|Uint8List)\??\s+encode|class ArchiveFile|ArchiveFile\.|ArchiveFile\(|decodeBytes|get content|readBytes|bool get isFile|addFile' "$d/lib" | head -40; done
+          for d in "$PC"/image-4*; do grep -rn -E 'Uint8List get buffer|ByteBuffer get buffer|Image convert\(|Image\.fromBytes\(|Uint8List encodeJpg|Uint8List encodePng|Image\? decodeImage\(|Image copyCrop\(|Image copyResize\(|Uint8List toUint8List|enum ChannelOrder|Image\(\{' "$d/lib" | head -40; done

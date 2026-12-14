@@ -1,0 +1,342 @@
+import 'dart:math' as math;
+import 'dart:ui' show Rect, Color;
+
+/// Generates short unique ids without external packages.
+String newId() {
+  final r = math.Random();
+  final t = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  final s = List.generate(6, (_) => r.nextInt(36).toRadixString(36)).join();
+  return '$t$s';
+}
+
+Map<String, dynamic> rectToJson(Rect r) =>
+    {'l': r.left, 't': r.top, 'r': r.right, 'b': r.bottom};
+
+Rect rectFromJson(dynamic j) {
+  final m = (j as Map).cast<String, dynamic>();
+  return Rect.fromLTRB((m['l'] as num).toDouble(), (m['t'] as num).toDouble(),
+      (m['r'] as num).toDouble(), (m['b'] as num).toDouble());
+}
+
+/// Kind of a detected text region.
+enum RegionType { speech, caption, sfx, other }
+
+RegionType regionTypeFrom(String? s) => RegionType.values
+    .firstWhere((e) => e.name == s, orElse: () => RegionType.speech);
+
+enum TextAlignment { right, center, left, justify }
+
+/// Style of the Arabic lettering placed inside a region.
+class LetterStyle {
+  String fontFamily;
+  bool autoFit;
+  double fontSize; // in image pixels
+  double lineHeight; // multiplier
+  TextAlignment align;
+  bool bold;
+  bool italic;
+  int color; // ARGB
+  int strokeColor;
+  double strokeWidth; // in image pixels, 0 = none
+
+  LetterStyle({
+    this.fontFamily = 'Tajawal',
+    this.autoFit = true,
+    this.fontSize = 32,
+    this.lineHeight = 1.15,
+    this.align = TextAlignment.center,
+    this.bold = true,
+    this.italic = false,
+    this.color = 0xFF000000,
+    this.strokeColor = 0xFFFFFFFF,
+    this.strokeWidth = 0,
+  });
+
+  Color get textColor => Color(color);
+  Color get outlineColor => Color(strokeColor);
+
+  LetterStyle copy() => LetterStyle.fromJson(toJson());
+
+  Map<String, dynamic> toJson() => {
+        'font': fontFamily,
+        'auto': autoFit,
+        'size': fontSize,
+        'lh': lineHeight,
+        'align': align.name,
+        'bold': bold,
+        'italic': italic,
+        'color': color,
+        'sColor': strokeColor,
+        'sWidth': strokeWidth,
+      };
+
+  factory LetterStyle.fromJson(Map<String, dynamic> j) => LetterStyle(
+        fontFamily: j['font'] as String? ?? 'Tajawal',
+        autoFit: j['auto'] as bool? ?? true,
+        fontSize: (j['size'] as num?)?.toDouble() ?? 32,
+        lineHeight: (j['lh'] as num?)?.toDouble() ?? 1.15,
+        align: TextAlignment.values.firstWhere((e) => e.name == j['align'],
+            orElse: () => TextAlignment.center),
+        bold: j['bold'] as bool? ?? true,
+        italic: j['italic'] as bool? ?? false,
+        color: j['color'] as int? ?? 0xFF000000,
+        strokeColor: j['sColor'] as int? ?? 0xFFFFFFFF,
+        strokeWidth: (j['sWidth'] as num?)?.toDouble() ?? 0,
+      );
+}
+
+/// A detected (or manually drawn) text region on a page.
+class TextRegion {
+  String id;
+  RegionType type;
+
+  /// Area of the bubble/balloon (or the text area when no bubble was found).
+  Rect bubbleRect;
+
+  /// Tight box around the original English text (used for cleaning).
+  Rect textRect;
+
+  /// Box where the Arabic lettering is placed.
+  Rect layoutRect;
+
+  String sourceText;
+  String translation;
+  List<String> alternatives;
+
+  /// Whether the region should be translated / lettered.
+  bool translate;
+
+  /// Whether the original text should be removed when cleaning.
+  bool clean;
+
+  /// Manually created by the user.
+  bool manual;
+
+  /// Bubble background colour estimated during detection (ARGB) or null.
+  int? fillColor;
+  LetterStyle style;
+
+  TextRegion({
+    String? id,
+    this.type = RegionType.speech,
+    required this.bubbleRect,
+    required this.textRect,
+    Rect? layoutRect,
+    this.sourceText = '',
+    this.translation = '',
+    List<String>? alternatives,
+    this.translate = true,
+    this.clean = true,
+    this.manual = false,
+    this.fillColor,
+    LetterStyle? style,
+  })  : id = id ?? newId(),
+        layoutRect = layoutRect ?? textRect,
+        alternatives = alternatives ?? [],
+        style = style ?? LetterStyle();
+
+  TextRegion copy() => TextRegion.fromJson(toJson());
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type.name,
+        'bubble': rectToJson(bubbleRect),
+        'text': rectToJson(textRect),
+        'layout': rectToJson(layoutRect),
+        'src': sourceText,
+        'tr': translation,
+        'alts': alternatives,
+        'translate': translate,
+        'clean': clean,
+        'manual': manual,
+        'fill': fillColor,
+        'style': style.toJson(),
+      };
+
+  factory TextRegion.fromJson(Map<String, dynamic> j) => TextRegion(
+        id: j['id'] as String?,
+        type: regionTypeFrom(j['type'] as String?),
+        bubbleRect: rectFromJson(j['bubble']),
+        textRect: rectFromJson(j['text']),
+        layoutRect: rectFromJson(j['layout']),
+        sourceText: j['src'] as String? ?? '',
+        translation: j['tr'] as String? ?? '',
+        alternatives:
+            (j['alts'] as List?)?.map((e) => e.toString()).toList() ?? [],
+        translate: j['translate'] as bool? ?? true,
+        clean: j['clean'] as bool? ?? true,
+        manual: j['manual'] as bool? ?? false,
+        fillColor: j['fill'] as int?,
+        style: j['style'] is Map
+            ? LetterStyle.fromJson((j['style'] as Map).cast<String, dynamic>())
+            : null,
+      );
+}
+
+/// Processing stage reached by a page.
+enum PageStage { imported, detected, translated, cleaned, lettered }
+
+PageStage stageFrom(String? s) => PageStage.values
+    .firstWhere((e) => e.name == s, orElse: () => PageStage.imported);
+
+class ComicPage {
+  String id;
+
+  /// Relative path (inside the project folder) of the untouched original.
+  String originalFile;
+  int width;
+  int height;
+
+  /// Relative paths of the cleaned versions. Index [cleanIndex] is current;
+  /// -1 means "no cleaning yet" (the original is shown).
+  List<String> cleanVersions;
+  int cleanIndex;
+  List<TextRegion> regions;
+  PageStage stage;
+  String? error;
+
+  ComicPage({
+    String? id,
+    required this.originalFile,
+    required this.width,
+    required this.height,
+    List<String>? cleanVersions,
+    this.cleanIndex = -1,
+    List<TextRegion>? regions,
+    this.stage = PageStage.imported,
+    this.error,
+  })  : id = id ?? newId(),
+        cleanVersions = cleanVersions ?? [],
+        regions = regions ?? [];
+
+  String? get currentCleanFile =>
+      cleanIndex >= 0 && cleanIndex < cleanVersions.length
+          ? cleanVersions[cleanIndex]
+          : null;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'orig': originalFile,
+        'w': width,
+        'h': height,
+        'cleanVersions': cleanVersions,
+        'cleanIndex': cleanIndex,
+        'regions': regions.map((r) => r.toJson()).toList(),
+        'stage': stage.name,
+        'error': error,
+      };
+
+  factory ComicPage.fromJson(Map<String, dynamic> j) => ComicPage(
+        id: j['id'] as String?,
+        originalFile: j['orig'] as String,
+        width: j['w'] as int,
+        height: j['h'] as int,
+        cleanVersions: (j['cleanVersions'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            [],
+        cleanIndex: j['cleanIndex'] as int? ?? -1,
+        regions: (j['regions'] as List?)
+                ?.map((e) =>
+                    TextRegion.fromJson((e as Map).cast<String, dynamic>()))
+                .toList() ??
+            [],
+        stage: stageFrom(j['stage'] as String?),
+        error: j['error'] as String?,
+      );
+}
+
+class Chapter {
+  String id;
+  String name;
+  List<ComicPage> pages;
+
+  Chapter({String? id, required this.name, List<ComicPage>? pages})
+      : id = id ?? newId(),
+        pages = pages ?? [];
+
+  /// 0..1 progress: lettered pages count fully, other stages partially.
+  double get progress {
+    if (pages.isEmpty) return 0;
+    double sum = 0;
+    for (final p in pages) {
+      sum += p.stage.index / PageStage.lettered.index;
+    }
+    return sum / pages.length;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'pages': pages.map((p) => p.toJson()).toList(),
+      };
+
+  factory Chapter.fromJson(Map<String, dynamic> j) => Chapter(
+        id: j['id'] as String?,
+        name: j['name'] as String? ?? 'Chapter',
+        pages: (j['pages'] as List?)
+                ?.map((e) =>
+                    ComicPage.fromJson((e as Map).cast<String, dynamic>()))
+                .toList() ??
+            [],
+      );
+}
+
+class Project {
+  String id;
+  String name;
+  DateTime createdAt;
+  DateTime updatedAt;
+  List<Chapter> chapters;
+
+  Project({
+    String? id,
+    required this.name,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    List<Chapter>? chapters,
+  })  : id = id ?? newId(),
+        createdAt = createdAt ?? DateTime.now(),
+        updatedAt = updatedAt ?? DateTime.now(),
+        chapters = chapters ?? [];
+
+  int get pageCount => chapters.fold(0, (a, c) => a + c.pages.length);
+
+  double get progress {
+    final n = pageCount;
+    if (n == 0) return 0;
+    double sum = 0;
+    for (final c in chapters) {
+      sum += c.progress * c.pages.length;
+    }
+    return sum / n;
+  }
+
+  ComicPage? get coverPage {
+    for (final c in chapters) {
+      if (c.pages.isNotEmpty) return c.pages.first;
+    }
+    return null;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'created': createdAt.toIso8601String(),
+        'updated': updatedAt.toIso8601String(),
+        'chapters': chapters.map((c) => c.toJson()).toList(),
+        'v': 1,
+      };
+
+  factory Project.fromJson(Map<String, dynamic> j) => Project(
+        id: j['id'] as String?,
+        name: j['name'] as String? ?? 'Project',
+        createdAt: DateTime.tryParse(j['created'] as String? ?? ''),
+        updatedAt: DateTime.tryParse(j['updated'] as String? ?? ''),
+        chapters: (j['chapters'] as List?)
+                ?.map(
+                    (e) => Chapter.fromJson((e as Map).cast<String, dynamic>()))
+                .toList() ??
+            [],
+      );
+}
