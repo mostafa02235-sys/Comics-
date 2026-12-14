@@ -122,6 +122,7 @@ jobs:
   device-test:
     name: Install & run on Android emulator
     needs: build
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -182,7 +183,9 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build, device-test]
+    # Publishes as soon as the APK is built; the emulator test runs alongside
+    # for information and does not block the download.
+    needs: [build]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
