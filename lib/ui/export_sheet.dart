@@ -9,13 +9,14 @@ import 'dialogs.dart';
 import 'theme.dart';
 
 Future<void> showExportSheet(
-    BuildContext context, Project p, List<ComicPage> pages, String baseName) async {
+    BuildContext context, Project p, List<ComicPage> pages, String baseName,
+    {ExportFormat? initial}) async {
   await context.read<ProjectStore>().flushAll();
   if (!context.mounted) return;
   final opts = await showModalBottomSheet<ExportOptions>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => _ExportSheet(single: pages.length == 1),
+    builder: (_) => _ExportSheet(single: pages.length == 1, initial: initial),
   );
   if (opts == null || !context.mounted) return;
   final exporter = context.read<ExportService>();
@@ -33,13 +34,14 @@ Future<void> showExportSheet(
 
 class _ExportSheet extends StatefulWidget {
   final bool single;
-  const _ExportSheet({required this.single});
+  final ExportFormat? initial;
+  const _ExportSheet({required this.single, this.initial});
   @override
   State<_ExportSheet> createState() => _ExportSheetState();
 }
 
 class _ExportSheetState extends State<_ExportSheet> {
-  late ExportFormat format = widget.single ? ExportFormat.png : ExportFormat.zip;
+  late ExportFormat format = widget.initial ?? (widget.single ? ExportFormat.png : ExportFormat.zip);
   double quality = 92;
   double scale = 1.0;
   bool zipAsJpg = false;
@@ -56,9 +58,8 @@ class _ExportSheetState extends State<_ExportSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(context.tr('exportTitle'),
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 14),
+            SectionHeader(context.tr('exportTitle'), icon: Icons.ios_share_rounded),
+            const SizedBox(height: 4),
             SegmentedButton<ExportFormat>(
               segments: const [
                 ButtonSegment(value: ExportFormat.png, label: Text('PNG')),
@@ -101,9 +102,9 @@ class _ExportSheetState extends State<_ExportSheet> {
             const SizedBox(height: 18),
             SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
-                icon: const Icon(Icons.download_rounded),
-                label: Text(context.tr('exportNow')),
+              child: GradientButton(
+                icon: Icons.download_rounded,
+                label: context.tr('exportNow'),
                 onPressed: () => Navigator.pop(
                     context,
                     ExportOptions(

@@ -7,7 +7,9 @@ import 'package:comics_studio/main.dart' as app;
 import 'package:comics_studio/models/models.dart';
 import 'package:comics_studio/services/export_service.dart';
 import 'package:comics_studio/services/import_service.dart';
+import 'package:comics_studio/services/page_doctor.dart';
 import 'package:comics_studio/services/page_processor.dart';
+import 'package:comics_studio/ui/editor/editor_controller.dart';
 import 'package:comics_studio/services/project_store.dart';
 import 'package:comics_studio/services/settings.dart';
 import 'package:comics_studio/ui/library_screen.dart';
@@ -170,12 +172,44 @@ void main() {
         baseName: 'chapter', workDir: work);
     expect(String.fromCharCodes(pdf.readAsBytesSync().take(5)), '%PDF-');
 
+    // 7. AI inspection of the finished page: no cleaning or placement errors.
+    final doctor = PageDoctor(processor);
+    final issues = await doctor.inspect(project, page);
+    debugPrint('INSPECT: ${issues.map((i) => '${i.kind.name}/${i.severity.name}').join(', ')}');
+    expect(issues.where((i) => i.kind == IssueKind.textRemnant || i.kind == IssueKind.notCleaned), isEmpty);
+    expect(issues.where((i) => i.kind == IssueKind.overflow || i.kind == IssueKind.outsideBubble), isEmpty);
+    final report = await doctor.repair(project, page);
+    debugPrint('REPAIR: found=${report.found.length} fixed=${report.fixed.length} manual=${report.manual.length}');
+    expect(File(processor.originalPath(project, page)).lengthSync(), src.lengthSync(),
+        reason: 'repairs never touch the original');
+
+    // Offline quality check scores every translated line.
+    await processor.reviewTranslations(project, page);
+    expect(speech.qaScore, isNotNull);
+
+    // One-tap REMOVE TEXT on a fresh page: detects, removes, re-checks.
+    final src2 = await makeTestPage('${tmp.path}/test_page_02.png');
+    await importer.importLocalFiles(project, ch, [src2]);
+    final ec = EditorController(
+        project: project, chapter: ch, processor: processor, memory: ctx.read(), pageIndex: 1);
+    final rep = await ec.removeText('remove', ['detect', 'remove', 'check']);
+    expect(rep, isNotNull);
+    final page2 = ch.pages[1];
+    expect(page2.regions, isNotEmpty);
+    final cleaned2 = Raster.decodeFile(processor.displayPath(project, page2));
+    final sp2 = page2.regions.firstWhere((r) => r.sourceText.toUpperCase().contains('HELLO'));
+    expect(darkPixels(cleaned2, sp2.textRect.deflate(4)), lessThan(darkBefore * 0.02));
+    ec.undo();
+    expect(page2.cleanIndex, -1, reason: 'undo restores the original view');
+    ec.dispose();
+
     // Persistence: reload from disk.
     await store.flushAll();
     final reloaded = await ProjectStore.open();
     final again = reloaded.byId(project.id)!;
-    expect(again.chapters.first.pages.single.regions.length, page.regions.length);
-    expect(again.chapters.first.pages.single.stage, PageStage.lettered);
+    expect(again.chapters.first.pages.first.regions.length, page.regions.length);
+    expect(again.chapters.first.pages.first.stage, PageStage.lettered);
+    expect(again.chapters.first.pages.first.regions.any((r) => r.qaScore != null), isTrue);
 
     // UI navigation: library → project → editor and every editor mode.
     store.touch(project);
@@ -184,20 +218,40 @@ void main() {
     for (int i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 250));
     }
-    final pageTile = find.textContaining(RegExp(r'^(Page|صفحة) 1$'));
+    final pageTile = find.textContaining(RegExp(r'^(Page|صفحة|الصفحة) 1$'));
     expect(pageTile, findsOneWidget);
     await tester.tap(pageTile);
     for (int i = 0; i < 12; i++) {
       await tester.pump(const Duration(milliseconds: 250));
     }
-    for (final label in ['كشف', 'ترجمة', 'تنظيف', 'كتابة', 'مقارنة']) {
+    for (final label in ['كشف', 'ترجمة', 'تنظيف', 'كتابة', 'أدوات ذكية', 'تصدير']) {
       final f = find.text(label);
-      if (f.evaluate().isEmpty) continue;
+      expect(f, findsWidgets, reason: 'dock tab $label');
       await tester.tap(f.last);
       for (int i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 200));
       }
     }
+    // AI Tools → AI Inspect opens the report sheet.
+    await tester.tap(find.text('أدوات ذكية').last);
+    for (int i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await tester.tap(find.text('الفحص الذكي').first);
+    for (int i = 0; i < 40 && find.text('أخطاء').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(find.text('أخطاء'), findsWidgets, reason: 'inspection report is shown');
+    await tester.tapAt(const Offset(20, 60));
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    // Cleaning tab shows the one-tap REMOVE TEXT button.
+    await tester.tap(find.text('تنظيف').last);
+    for (int i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.text('إزالة النص'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await store.delete(project);
   }, timeout: const Timeout(Duration(minutes: 25)));

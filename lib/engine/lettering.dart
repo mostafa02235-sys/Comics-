@@ -143,3 +143,15 @@ void paintPageLettering(Canvas canvas, List<TextRegion> regions) {
     paintLettering(canvas, r);
   }
 }
+
+/// Measures the lettering of [r] at its effective size: laid-out height,
+/// widest unbreakable word and the font size used.
+(double, double, double) measureLettering(TextRegion r) {
+  final size = effectiveFontSize(r);
+  final text = r.translation.trim();
+  if (text.isEmpty || r.layoutRect.width < 1) return (0, 0, size);
+  final p = _painter(text, r.style, size, r.layoutRect.width);
+  final res = (p.height, p.minIntrinsicWidth, size);
+  p.dispose();
+  return res;
+}

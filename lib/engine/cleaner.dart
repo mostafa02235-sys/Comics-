@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Offset;
 
+import 'inspector.dart' show verifyAndRepair;
 import 'raster.dart';
 
 /// Region to clean, in original image pixels.
@@ -27,23 +28,27 @@ class BrushStroke {
 class CleanReport {
   final int cleaned;
   final int inpainted;
-  const CleanReport(this.cleaned, this.inpainted);
+
+  /// Areas where leftover lettering was found and removed by the re-check.
+  final int repaired;
+  const CleanReport(this.cleaned, this.inpainted, [this.repaired = 0]);
 }
 
-class _Mask {
+
+class InkMask {
   final int x0, y0, w, h;
   final Uint8List m;
-  _Mask(this.x0, this.y0, this.w, this.h) : m = Uint8List(w * h);
+  InkMask(this.x0, this.y0, this.w, this.h) : m = Uint8List(w * h);
   bool get(int x, int y) => m[(y - y0) * w + (x - x0)] != 0;
 }
 
-int _dist2(Uint8List px, int i, int r, int g, int b) {
+int colorDist2(Uint8List px, int i, int r, int g, int b) {
   final dr = px[i] - r, dg = px[i + 1] - g, db = px[i + 2] - b;
   return dr * dr + dg * dg + db * db;
 }
 
 /// Median colour and spread of pixels in [area] but outside [exclude].
-(int, int, int, double) _ringStats(Raster ras, Rect area, Rect exclude) {
+(int, int, int, double) ringStats(Raster ras, Rect area, Rect exclude) {
   final rs = <int>[], gs = <int>[], bs = <int>[];
   final l = area.left.floor().clamp(0, ras.width - 1);
   final r = area.right.ceil().clamp(0, ras.width - 1);
@@ -75,7 +80,7 @@ int _dist2(Uint8List px, int i, int r, int g, int b) {
 
 /// Fills masked pixels by diffusing colour from the surrounding known pixels
 /// ("onion peel" inpainting). Good for flat colours and soft gradients.
-void _inpaintMask(Raster ras, _Mask mask) {
+void inpaintMask(Raster ras, InkMask mask) {
   final w = ras.width, h = ras.height;
   final unknown = Uint8List.fromList(mask.m);
   var remaining = <int>[];
@@ -153,7 +158,7 @@ void _inpaintMask(Raster ras, _Mask mask) {
   }
 }
 
-void _dilate(_Mask mask, int radius) {
+void dilateMask(InkMask mask, int radius) {
   if (radius <= 0) return;
   final src = Uint8List.fromList(mask.m);
   final r2 = radius * radius;
@@ -176,54 +181,143 @@ void _dilate(_Mask mask, int radius) {
 
 /// Removes the lettering of one region from [ras] in place.
 /// Returns true when diffusion inpainting was needed (non-flat background).
-bool cleanRegion(Raster ras, CleanTarget t) {
+///
+/// Only pixels that contrast with the local background AND look like
+/// lettering are removed: balloon borders / panel lines crossing the box and
+/// large artwork blobs reaching into it are kept (see [dropArtworkComponents]).
+bool cleanRegion(Raster ras, CleanTarget t, {int extraDilate = 0}) {
   final text = t.textRect.intersect(
       Rect.fromLTWH(0, 0, ras.width.toDouble(), ras.height.toDouble()));
   if (text.width < 2 || text.height < 2) return false;
   final pad = math.max(4.0, text.shortestSide * 0.12);
   var ringArea = text.inflate(pad);
   if (t.inBubble) ringArea = ringArea.intersect(t.bubbleRect.deflate(1));
-  final (br, bg, bb, spread) = _ringStats(ras, ringArea, text);
+  final (br, bg, bb, spread) = ringStats(ras, ringArea, text);
   final flat = spread < 14;
 
   final x0 = text.left.floor(), y0 = text.top.floor();
   final x1 = text.right.ceil().clamp(0, ras.width - 1);
   final y1 = text.bottom.ceil().clamp(0, ras.height - 1);
-  final mask = _Mask(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  final mask = InkMask(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
   // Contrast threshold relative to the background colour.
   final thr = flat ? 55 * 55 : 70 * 70;
   for (int y = y0; y <= y1; y++) {
     for (int x = x0; x <= x1; x++) {
       final i = (y * ras.width + x) * 4;
-      if (_dist2(ras.px, i, br, bg, bb) > thr) {
+      if (colorDist2(ras.px, i, br, bg, bb) > thr) {
         mask.m[(y - y0) * mask.w + (x - x0)] = 1;
       }
     }
   }
-  _removeBorderComponents(mask);
+  removeBorderComponents(mask);
+  dropArtworkComponents(mask);
   // Grow the mask to swallow anti-aliased letter edges.
   final lineGuess = math.min(text.height, 60.0);
-  _dilate(mask, math.max(2, (lineGuess * 0.07).round()));
-  // Keep inside text box (+ small margin) and inside the balloon.
+  dilateMask(mask, math.max(2, (lineGuess * 0.07).round()) + extraDilate);
   if (flat) {
-    for (int k = 0; k < mask.m.length; k++) {
-      if (mask.m[k] == 0) continue;
-      final x = k % mask.w + x0, y = k ~/ mask.w + y0;
-      final i = (y * ras.width + x) * 4;
-      ras.px[i] = br;
-      ras.px[i + 1] = bg;
-      ras.px[i + 2] = bb;
-      ras.px[i + 3] = 255;
-    }
+    fillMask(ras, mask, br, bg, bb);
     return false;
   }
-  _inpaintMask(ras, mask);
+  inpaintMask(ras, mask);
   return true;
+}
+
+void fillMask(Raster ras, InkMask mask, int r, int g, int b) {
+  for (int k = 0; k < mask.m.length; k++) {
+    if (mask.m[k] == 0) continue;
+    final x = k % mask.w + mask.x0, y = k ~/ mask.w + mask.y0;
+    if (x < 0 || y < 0 || x >= ras.width || y >= ras.height) continue;
+    final i = (y * ras.width + x) * 4;
+    ras.px[i] = r;
+    ras.px[i + 1] = g;
+    ras.px[i + 2] = b;
+    ras.px[i + 3] = 255;
+  }
+}
+
+/// A connected group of mask pixels.
+class MaskComponent {
+  final List<int> members; // indices into the mask
+  final int minX, minY, maxX, maxY; // mask coordinates
+  final bool touchesEdge;
+  MaskComponent(this.members, this.minX, this.minY, this.maxX, this.maxY, this.touchesEdge);
+  int get width => maxX - minX + 1;
+  int get height => maxY - minY + 1;
+}
+
+/// Connected components of [mask] (4- or 8-connected).
+List<MaskComponent> maskComponents(InkMask mask, {bool eight = false}) {
+  final w = mask.w, h = mask.h;
+  final seen = Uint8List(w * h);
+  final out = <MaskComponent>[];
+  final stack = <int>[];
+  for (int start = 0; start < w * h; start++) {
+    if (mask.m[start] == 0 || seen[start] != 0) continue;
+    seen[start] = 1;
+    stack.add(start);
+    final members = <int>[];
+    bool edge = false;
+    int minX = w, maxX = 0, minY = h, maxY = 0;
+    while (stack.isNotEmpty) {
+      final k = stack.removeLast();
+      members.add(k);
+      final x = k % w, y = k ~/ w;
+      if (x == 0 || y == 0 || x == w - 1 || y == h - 1) edge = true;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      for (int dy = -1; dy <= 1; dy++) {
+        final ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        for (int dx = -1; dx <= 1; dx++) {
+          if (dx == 0 && dy == 0) continue;
+          if (!eight && dx != 0 && dy != 0) continue;
+          final nx = x + dx;
+          if (nx < 0 || nx >= w) continue;
+          final n = ny * w + nx;
+          if (mask.m[n] != 0 && seen[n] == 0) {
+            seen[n] = 1;
+            stack.add(n);
+          }
+        }
+      }
+    }
+    out.add(MaskComponent(members, minX, minY, maxX, maxY, edge));
+  }
+  return out;
+}
+
+/// Lettering is made of many small glyphs of similar height. A component
+/// that is much taller AND wider than a typical glyph, or covers a large
+/// part of the box, is artwork (a hand, hair, an object) reaching into the
+/// text area: it is removed from the mask so the cleaner leaves it alone.
+void dropArtworkComponents(InkMask mask) {
+  final comps = maskComponents(mask);
+  if (comps.length < 2) return;
+  final heights = comps.where((c) => c.members.length >= 6).map((c) => c.height).toList()..sort();
+  if (heights.isEmpty) return;
+  // Upper quartile: robust against many small dots / punctuation marks.
+  final glyph = heights[(heights.length * 3) ~/ 4];
+  final boxArea = mask.w * mask.h;
+  for (final c in comps) {
+    final big = c.height > glyph * 3 && c.width > glyph * 3 && c.members.length > glyph * glyph * 2;
+    final huge = c.members.length > boxArea * 0.35;
+    // Solid shape taller than a text line: letters are thin strokes, a
+    // filled area (hair, clothing, a hand) is not.
+    final fill = c.members.length / (c.width * c.height);
+    final solid = c.height > glyph * 1.6 && fill > 0.6 && c.members.length > glyph * glyph * 2;
+    if (big || huge || solid) {
+      for (final k in c.members) {
+        mask.m[k] = 0;
+      }
+    }
+  }
 }
 
 /// Drops ink components that touch the mask edge and are long and thin:
 /// those are balloon borders or panel lines, not letters.
-void _removeBorderComponents(_Mask mask) {
+void removeBorderComponents(InkMask mask) {
   final w = mask.w, h = mask.h;
   final label = Int32List(w * h);
   int next = 1;
@@ -265,7 +359,7 @@ void _removeBorderComponents(_Mask mask) {
   }
 }
 
-_Mask _strokeMask(Raster ras, BrushStroke s) {
+InkMask strokeMask(Raster ras, BrushStroke s) {
   double l = double.infinity, t = double.infinity;
   double r = -double.infinity, b = -double.infinity;
   for (final p in s.points) {
@@ -278,7 +372,7 @@ _Mask _strokeMask(Raster ras, BrushStroke s) {
   final y0 = (t - s.radius - 1).floor().clamp(0, ras.height - 1);
   final x1 = (r + s.radius + 1).ceil().clamp(0, ras.width - 1);
   final y1 = (b + s.radius + 1).ceil().clamp(0, ras.height - 1);
-  final mask = _Mask(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  final mask = InkMask(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
   final rr = s.radius * s.radius;
   void stamp(Offset c) {
     final sx0 = (c.dx - s.radius).floor(), sx1 = (c.dx + s.radius).ceil();
@@ -309,10 +403,10 @@ _Mask _strokeMask(Raster ras, BrushStroke s) {
 /// Applies a manual brush stroke to [ras]; [original] is needed for restore.
 void applyStroke(Raster ras, Raster? original, BrushStroke s) {
   if (s.points.isEmpty) return;
-  final mask = _strokeMask(ras, s);
+  final mask = strokeMask(ras, s);
   switch (s.mode) {
     case BrushMode.heal:
-      _inpaintMask(ras, mask);
+      inpaintMask(ras, mask);
     case BrushMode.paint:
       final a = (s.color >> 24) & 0xFF;
       final cr = (s.color >> 16) & 0xFF;
@@ -346,7 +440,11 @@ class AutoCleanArgs {
   final String basePath;
   final String outPath;
   final List<CleanTarget> targets;
-  const AutoCleanArgs(this.basePath, this.outPath, this.targets);
+
+  /// When set, every cleaned area is re-checked against this original and
+  /// leftover lettering is removed in a second pass.
+  final String? verifyAgainst;
+  const AutoCleanArgs(this.basePath, this.outPath, this.targets, {this.verifyAgainst});
 }
 
 CleanReport runAutoClean(AutoCleanArgs a) {
@@ -355,8 +453,14 @@ CleanReport runAutoClean(AutoCleanArgs a) {
   for (final t in a.targets) {
     if (cleanRegion(ras, t)) inpainted++;
   }
+  int repaired = 0;
+  final vp = a.verifyAgainst;
+  if (vp != null) {
+    final orig = vp == a.basePath ? null : Raster.decodeFile(vp);
+    repaired = verifyAndRepair(ras, orig ?? Raster.decodeFile(a.basePath), a.targets);
+  }
   File(a.outPath).writeAsBytesSync(ras.encodePng());
-  return CleanReport(a.targets.length, inpainted);
+  return CleanReport(a.targets.length, inpainted, repaired);
 }
 
 class StrokeArgs {

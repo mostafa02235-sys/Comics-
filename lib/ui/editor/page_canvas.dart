@@ -7,6 +7,7 @@ import '../../engine/cleaner.dart';
 import '../../engine/lettering.dart';
 import '../../l10n.dart';
 import '../../models/models.dart';
+import '../../services/page_doctor.dart';
 import '../theme.dart';
 import 'editor_controller.dart';
 
@@ -175,6 +176,14 @@ class _PageCanvasState extends State<PageCanvas> {
                 ),
               ),
             if (!c.showOriginal) ..._regionOverlays(c, interactiveSelection),
+            if (!c.showOriginal &&
+                c.issues.isNotEmpty &&
+                (c.mode == EditorMode.ai || c.mode == EditorMode.clean))
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(painter: _IssuePainter(c.issues, _scale, c.revision)),
+                ),
+              ),
             if (brushActive) _brushLayer(c, w, h),
             if (drawingRegion) _draftLayer(c),
           ]),
@@ -185,7 +194,9 @@ class _PageCanvasState extends State<PageCanvas> {
 
   List<Widget> _regionOverlays(EditorController c, bool interactive) {
     final out = <Widget>[];
-    if (c.mode == EditorMode.compare) return out;
+    if (c.mode == EditorMode.compare || c.mode == EditorMode.ai || c.mode == EditorMode.export) {
+      return out;
+    }
     final layoutMode = c.mode == EditorMode.letter;
     final cleanMode = c.mode == EditorMode.clean;
     for (int i = 0; i < c.page.regions.length; i++) {
@@ -423,4 +434,46 @@ class _DraftPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DraftPainter old) => true;
+}
+
+Color severityColor(IssueSeverity s) => switch (s) {
+      IssueSeverity.error => AppColors.danger,
+      IssueSeverity.warning => AppColors.warning,
+      IssueSeverity.info => AppColors.accent2,
+    };
+
+/// Highlights the problems found by the inspection.
+class _IssuePainter extends CustomPainter {
+  final List<PageIssue> issues;
+  final double scale;
+  final int revision;
+  _IssuePainter(this.issues, this.scale, this.revision);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final i in issues) {
+      final col = severityColor(i.severity);
+      final r = i.area.inflate(4 / scale);
+      final rr = RRect.fromRectAndRadius(r, Radius.circular(6 / scale));
+      canvas.drawRRect(rr, Paint()..color = col.withValues(alpha: 0.14));
+      // Dashed outline.
+      final paint = Paint()
+        ..color = col
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2 / scale;
+      final path = Path()..addRRect(rr);
+      final dash = 8 / scale, gap = 5 / scale;
+      for (final m in path.computeMetrics()) {
+        double d = 0;
+        while (d < m.length) {
+          canvas.drawPath(m.extractPath(d, math.min(d + dash, m.length)), paint);
+          d += dash + gap;
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_IssuePainter old) =>
+      old.revision != revision || old.scale != scale || !identical(old.issues, issues);
 }

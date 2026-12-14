@@ -116,6 +116,15 @@ class TextRegion {
   int? fillColor;
   LetterStyle style;
 
+  /// Who says the line (from the AI scene analysis), may be empty.
+  String speaker;
+
+  /// Translation quality 0–10 from the review / quality check (null = not checked).
+  int? qaScore;
+
+  /// Problems the review found (already corrected where possible).
+  List<String> qaNotes;
+
   TextRegion({
     String? id,
     this.type = RegionType.speech,
@@ -130,9 +139,13 @@ class TextRegion {
     this.manual = false,
     this.fillColor,
     LetterStyle? style,
+    this.speaker = '',
+    this.qaScore,
+    List<String>? qaNotes,
   })  : id = id ?? newId(),
         layoutRect = layoutRect ?? textRect,
         alternatives = alternatives ?? [],
+        qaNotes = qaNotes ?? [],
         style = style ?? LetterStyle();
 
   TextRegion copy() => TextRegion.fromJson(toJson());
@@ -151,6 +164,9 @@ class TextRegion {
         'manual': manual,
         'fill': fillColor,
         'style': style.toJson(),
+        if (speaker.isNotEmpty) 'spk': speaker,
+        if (qaScore != null) 'qa': qaScore,
+        if (qaNotes.isNotEmpty) 'qaN': qaNotes,
       };
 
   factory TextRegion.fromJson(Map<String, dynamic> j) => TextRegion(
@@ -170,6 +186,9 @@ class TextRegion {
         style: j['style'] is Map
             ? LetterStyle.fromJson((j['style'] as Map).cast<String, dynamic>())
             : null,
+        speaker: j['spk'] as String? ?? '',
+        qaScore: j['qa'] as int?,
+        qaNotes: (j['qaN'] as List?)?.map((e) => e.toString()).toList(),
       );
 }
 

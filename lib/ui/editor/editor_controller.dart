@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart';
 import '../../engine/cleaner.dart';
 import '../../engine/detector.dart';
 import '../../models/models.dart';
+import '../../services/page_doctor.dart';
 import '../../services/page_processor.dart';
 import '../../services/translation_service.dart';
 
-enum EditorMode { detect, translate, clean, letter, compare }
+/// Workspaces of the editor dock. Compare is a view toggle in the top bar.
+enum EditorMode { detect, translate, clean, letter, ai, export, compare }
 
 class _Snap {
   final String regions;
@@ -41,6 +43,16 @@ class EditorController extends ChangeNotifier {
   EditorMode mode = EditorMode.detect;
   String? selectedId;
   String? busy;
+
+  /// Optional second line under the busy label (current step) and progress.
+  String? busyDetail;
+  double? busyProgress;
+
+  late final PageDoctor doctor = PageDoctor(processor);
+
+  /// Problems from the last inspection, highlighted on the page.
+  List<PageIssue> issues = [];
+  String? focusIssueArea;
   bool showOriginal = false;
   bool showLettering = true;
   int revision = 0;
@@ -146,6 +158,18 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  EditorMode _beforeCompare = EditorMode.letter;
+
+  /// Before/after view on and off, returning to the previous workspace.
+  void toggleCompare() {
+    if (mode == EditorMode.compare) {
+      setMode(_beforeCompare);
+    } else {
+      _beforeCompare = mode;
+      setMode(EditorMode.compare);
+    }
+  }
+
   void select(String? id) {
     selectedId = id;
     notifyListeners();
@@ -155,6 +179,7 @@ class EditorController extends ChangeNotifier {
     if (index < 0 || index >= chapter.pages.length || index == pageIndex) return;
     await processor.compact(project, page);
     pageIndex = index;
+    issues = [];
     _undo.clear();
     _redo.clear();
     selectedId = null;
@@ -171,13 +196,36 @@ class EditorController extends ChangeNotifier {
 
   Future<T> _busy<T>(String label, Future<T> Function() fn) async {
     busy = label;
+    busyDetail = null;
+    busyProgress = null;
     notifyListeners();
     try {
       return await fn();
     } finally {
       busy = null;
+      busyDetail = null;
+      busyProgress = null;
       revision++;
       notifyListeners();
+    }
+  }
+
+  void _step(String detail, double progress) {
+    busyDetail = detail;
+    busyProgress = progress;
+    notifyListeners();
+  }
+
+  /// Restores the page state if [fn] fails, so a failed AI or image
+  /// operation never loses or half-applies the user's edits.
+  Future<T> _safe<T>(Future<T> Function() fn) async {
+    final snap = _snap();
+    try {
+      return await fn();
+    } catch (_) {
+      _restore(snap);
+      processor.store.touch(project);
+      rethrow;
     }
   }
 
@@ -301,17 +349,22 @@ class EditorController extends ChangeNotifier {
 
   Future<void> translatePage(String label, {bool force = false}) => _busy(label, () async {
         checkpoint();
-        final prev = pageIndex > 0
-            ? processor.contextLines(chapter.pages[pageIndex - 1])
-            : const <String>[];
-        await processor.translate(project, page, force: force, previousLines: prev);
+        await _safe(() => processor.translate(project, page, force: force));
         changed();
       });
 
   Future<void> translateOne(TextRegion r, String label) => _busy(label, () async {
         checkpoint();
-        await processor.translate(project, page, onlyIds: {r.id}, force: true);
+        await _safe(() => processor.translate(project, page, onlyIds: {r.id}, force: true));
         changed();
+      });
+
+  /// Quality check of the page's translations; returns changed line count.
+  Future<int> qualityCheck(String label) => _busy(label, () async {
+        checkpoint();
+        final n = await _safe(() => processor.reviewTranslations(project, page));
+        changed();
+        return n;
       });
 
   void setTranslation(TextRegion r, String text) {
@@ -322,10 +375,11 @@ class EditorController extends ChangeNotifier {
     changed();
   }
 
-  /// Remembers an approved translation in the translation memory.
+  /// Remembers an approved translation in the global and project memory.
   void approve(TextRegion r) {
     if (r.sourceText.trim().isNotEmpty && r.translation.trim().isNotEmpty) {
-      memory.remember(r.sourceText, r.translation);
+      r.qaNotes = [];
+      processor.approveLine(project, r);
     }
   }
 
@@ -337,6 +391,92 @@ class EditorController extends ChangeNotifier {
         changed();
         return r;
       });
+
+  /// One-tap REMOVE TEXT: detects the text if needed, removes it (all areas,
+  /// or only the selected one), re-checks the result and repairs leftovers.
+  /// [labels]: detecting, removing, checking.
+  Future<CleanReport?> removeText(String label, List<String> labels, {bool selectedOnly = false}) =>
+      _busy(label, () async {
+        checkpoint();
+        return _safe(() async {
+          if (page.regions.isEmpty) {
+            _step(labels[0], 0.15);
+            await processor.analyze(project, page);
+            changed();
+          }
+          final targets = selectedOnly && selected != null
+              ? [selected!]
+              : page.regions.where((r) => r.clean).toList();
+          if (targets.isEmpty) return null;
+          _step(labels[1], 0.45);
+          final rep = selectedOnly
+              ? await processor.cleanRegions(project, page, targets)
+              : await processor.autoClean(project, page);
+          _step(labels[2], 0.8);
+          // Final check for stray marks left inside the cleaned balloons.
+          final left = (await doctor.inspect(project, page, translation: false, lettering: false))
+              .where((i) => i.kind == IssueKind.strayMark && i.autoFix && targets.any((t) => t.id == i.regionId))
+              .toList();
+          int extra = 0;
+          if (left.isNotEmpty) {
+            await processor.applyRepairs(project, page, doctor.repairOps(page, left));
+            extra = left.length;
+          }
+          issues = [];
+          changed();
+          return CleanReport(rep.cleaned, rep.inpainted, rep.repaired + extra);
+        });
+      });
+
+  /// Brings back the original pixels of the selected area.
+  Future<void> restoreSelected(String label) async {
+    final r = selected;
+    if (r == null) return;
+    await _busy(label, () async {
+      checkpoint();
+      await processor.restoreArea(project, page, r.textRect.inflate(3));
+      changed();
+    });
+  }
+
+  // ---- AI tools ------------------------------------------------------------
+
+  /// AI INSPECT: full check of the page (no changes).
+  Future<List<PageIssue>> inspect(String label) => _busy(label, () async {
+        issues = await doctor.inspect(project, page);
+        return issues;
+      });
+
+  /// AI COMIC CLEANUP (auto) / AUTO FIX: inspect, repair, re-check.
+  Future<InspectionReport> autoRepair(String label,
+          {bool imageOnly = false, List<PageIssue>? approved, String? adoptPreview}) =>
+      _busy(label, () async {
+        checkpoint();
+        final rep = await _safe(() => doctor.repair(project, page,
+            issues: approved,
+            adoptPreview: adoptPreview,
+            translation: !imageOnly,
+            lettering: !imageOnly));
+        issues = rep.manual;
+        changed();
+        return rep;
+      });
+
+  /// Review mode: inspect and render a before/after preview of the image
+  /// repairs without changing the page.
+  Future<(List<PageIssue>, String?)> reviewCleanup(String label, {bool imageOnly = true}) =>
+      _busy(label, () async {
+        final found = await doctor.inspect(project, page,
+            translation: !imageOnly, lettering: !imageOnly);
+        final preview = await doctor.preview(project, page, found);
+        issues = found;
+        return (found, preview);
+      });
+
+  void clearIssues() {
+    issues = [];
+    notifyListeners();
+  }
 
   Future<void> commitStroke(String label) async {
     if (currentStroke.isEmpty) return;

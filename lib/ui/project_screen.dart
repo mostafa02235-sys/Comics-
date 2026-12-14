@@ -13,6 +13,7 @@ import 'batch_screen.dart';
 import 'dialogs.dart';
 import 'editor/editor_screen.dart';
 import 'export_sheet.dart';
+import 'project_memory_screen.dart';
 import 'theme.dart';
 
 String stageLabel(BuildContext context, PageStage s) => context.tr('stage_${s.name}');
@@ -185,10 +186,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
     final batch = context.watch<BatchController>();
     final busy = batch.running && batch.chapter?.id == ch.id;
 
-    return Scaffold(
+    return AuroraBackground(
+      intensity: 0.75,
+      child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800)),
         actions: [
+          IconButton(
+            tooltip: context.tr('translationMemory'),
+            icon: const Icon(Icons.psychology_rounded),
+            onPressed: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => ProjectMemoryScreen(project: p))),
+          ),
           IconButton(
             tooltip: context.tr('rename'),
             icon: const Icon(Icons.edit_rounded),
@@ -240,19 +250,28 @@ class _ProjectScreenState extends State<ProjectScreen> {
               padding: const EdgeInsets.all(14),
               child: Column(children: [
                 Row(children: [
+                  ProgressRing(value: ch.progress, size: 52),
+                  const SizedBox(width: 14),
                   Expanded(
-                    child: Text(
-                      '${ch.pages.length} ${context.tr('pagesShort')} • ${(ch.progress * 100).round()}% ${context.tr('done')}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(ch.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${ch.pages.length} ${context.tr('pagesShort')} • ${ch.pages.where((x) => x.stage == PageStage.lettered).length} ${context.tr('finishedStat')}',
+                        style: const TextStyle(color: AppColors.textDim, fontSize: 12.5),
+                      ),
+                    ]),
                   ),
                   if (busy)
-                    Text(batch.paused ? context.tr('paused') : context.tr('processing'),
-                        style: const TextStyle(color: AppColors.accent2)),
+                    StatusPill(
+                        label: batch.paused ? context.tr('paused') : context.tr('processing'),
+                        color: AppColors.accent2,
+                        icon: Icons.bolt_rounded),
                 ]),
-                const SizedBox(height: 10),
-                ProgressPill(value: ch.progress),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Row(children: [
                   Expanded(
                     child: OutlinedButton.icon(
@@ -263,7 +282,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FilledButton.icon(
+                    child: GradientButton(
+                      compact: true,
                       onPressed: ch.pages.isEmpty
                           ? null
                           : () async {
@@ -271,8 +291,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
                                   builder: (_) => BatchScreen(project: p, chapter: ch)));
                               if (mounted) setState(() {});
                             },
-                      icon: const Icon(Icons.auto_awesome_rounded),
-                      label: Text(context.tr('process')),
+                      icon: Icons.auto_awesome_rounded,
+                      label: context.tr('process'),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -316,8 +336,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
                         key: ValueKey(page.id),
                         padding: const EdgeInsets.only(bottom: 10),
                         child: Material(
-                          color: AppColors.surface2,
-                          borderRadius: BorderRadius.circular(18),
+                          color: AppColors.surface2.withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(20),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             onTap: () => _open(p, ch, i),
@@ -354,19 +374,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                                               color: AppColors.textDim, fontSize: 12)),
                                       const SizedBox(height: 6),
                                       Row(children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: stageColor(page.stage).withValues(alpha: 0.18),
-                                            borderRadius: BorderRadius.circular(8),
-                                          ),
-                                          child: Text(stageLabel(context, page.stage),
-                                              style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: stageColor(page.stage),
-                                                  fontWeight: FontWeight.w700)),
-                                        ),
+                                        StatusPill(
+                                            label: stageLabel(context, page.stage),
+                                            color: stageColor(page.stage)),
                                         if (page.error != null) ...[
                                           const SizedBox(width: 6),
                                           const Icon(Icons.error_outline_rounded,
@@ -398,6 +408,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   ),
           ),
         ],
+      ),
       ),
     );
   }

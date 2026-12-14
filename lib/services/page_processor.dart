@@ -1,7 +1,12 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:ui' show Rect;
 
+import '../ai/project_memory.dart';
+import '../ai/translation_qa.dart';
 import '../engine/cleaner.dart';
+import '../engine/inspector.dart';
 import '../models/models.dart';
 import 'ocr_service.dart';
 import 'project_store.dart';
@@ -9,10 +14,16 @@ import 'settings.dart';
 import 'translation_service.dart';
 
 /// Page-level operations shared by the editor and the batch pipeline.
+///
+/// Image edits never touch the imported original: every operation reads the
+/// current image and writes a NEW version file, so undo, "restore original"
+/// and before/after comparisons are always possible.
 class PageProcessor {
   final ProjectStore store;
   final AppSettings settings;
   final TranslationMemory memory;
+  late final ProjectMemoryStore projectMemories =
+      ProjectMemoryStore((id) => '${store.projectDir(id).path}/memory.json');
   MlKitOcrEngine? _ocr;
 
   PageProcessor(this.store, this.settings, this.memory);
@@ -26,6 +37,8 @@ class PageProcessor {
     final c = page.currentCleanFile;
     return c == null ? originalPath(p, page) : store.abs(p, c);
   }
+
+  Future<ProjectMemory> memoryOf(Project p) => projectMemories.of(p.id);
 
   LetterStyle defaultStyleFor(RegionType t, int? fillColor) {
     final dark = fillColor != null && fillColor == 0xFF000000;
@@ -75,6 +88,66 @@ class PageProcessor {
 
   // ---- 4: translate -------------------------------------------------------
 
+  /// Approximate size (image px) of the English lettering of [r].
+  static double sourceFontPx(TextRegion r) {
+    final n = math.max(4, r.sourceText.replaceAll(RegExp(r'\s+'), '').length);
+    final area = r.textRect.width * r.textRect.height;
+    return math.sqrt(area / (n * 0.72)).clamp(8.0, 400.0);
+  }
+
+  static int capacityOf(TextRegion r) =>
+      balloonCapacity(r.layoutRect.width, r.layoutRect.height, sourceFontPx(r));
+
+  static String positionOf(TextRegion r, ComicPage page) {
+    final c = r.bubbleRect.center;
+    final v = c.dy < page.height / 3
+        ? 'top'
+        : c.dy > page.height * 2 / 3
+            ? 'bottom'
+            : 'middle';
+    final h = c.dx < page.width / 3
+        ? 'left'
+        : c.dx > page.width * 2 / 3
+            ? 'right'
+            : 'center';
+    return '$v $h';
+  }
+
+  TranslationItem _item(TextRegion r, ComicPage page, {String draft = ''}) => TranslationItem(
+        r.id,
+        settings.sentenceCaseSource ? toSentenceCase(r.sourceText) : r.sourceText,
+        r.type.name,
+        maxChars: capacityOf(r),
+        position: positionOf(r, page),
+        draft: draft,
+      );
+
+  /// Dialogue of the pages before [page] (up to [maxLines] lines), with the
+  /// Arabic chosen for it — gives the translator the conversation so far.
+  List<ContextLine> historyFor(Project p, ComicPage page, {int maxLines = 24}) {
+    final pages = <ComicPage>[for (final c in p.chapters) ...c.pages];
+    final idx = pages.indexWhere((x) => x.id == page.id);
+    if (idx <= 0) return const [];
+    final out = <ContextLine>[];
+    for (int i = idx - 1; i >= 0 && out.length < maxLines; i--) {
+      final lines = pages[i]
+          .regions
+          .where((r) => r.translate && r.sourceText.trim().isNotEmpty)
+          .map((r) => ContextLine(r.sourceText, r.translation, r.speaker))
+          .toList();
+      out.insertAll(0, lines.reversed.take(maxLines - out.length).toList().reversed);
+      if (idx - i >= 4) break;
+    }
+    return out;
+  }
+
+  Future<TranslationContext> _context(Project p, ComicPage page, String allText,
+      {List<String> previousLines = const []}) async {
+    final mem = await memoryOf(p);
+    return TranslationContext(memory.termsIn(allText), previousLines, settings,
+        memory: mem, history: historyFor(p, page));
+  }
+
   Future<void> translate(Project p, ComicPage page,
       {bool force = false,
       List<String> previousLines = const [],
@@ -85,36 +158,97 @@ class PageProcessor {
       if (onlyIds != null) return onlyIds.contains(r.id);
       return force || r.translation.trim().isEmpty;
     }).toList();
+    final mem = await memoryOf(p);
     final todo = <TranslationItem>[];
     for (final r in targets) {
-      final hit = force ? null : memory.lookup(r.sourceText);
-      if (hit != null) {
-        r.translation = hit;
-        continue;
+      if (!force) {
+        // Approved lines of this project first, then the global memory.
+        final pm = mem.lookup(r.sourceText);
+        final hit = (pm != null && pm.approved) ? pm.arabic : memory.lookup(r.sourceText);
+        if (hit != null) {
+          r.translation = hit;
+          r.qaScore = null;
+          r.qaNotes = [];
+          continue;
+        }
       }
-      final src = settings.sentenceCaseSource ? toSentenceCase(r.sourceText) : r.sourceText;
-      todo.add(TranslationItem(r.id, src, r.type.name));
+      todo.add(_item(r, page));
     }
     if (todo.isNotEmpty) {
       final own = provider == null;
       final prov = provider ?? buildProvider(settings);
       try {
-        final allText = todo.map((e) => e.text).join(' ');
-        final ctx = TranslationContext(memory.termsIn(allText), previousLines, settings);
+        final ctx = await _context(p, page, todo.map((e) => e.text).join(' '),
+            previousLines: previousLines);
         final res = await prov.translate(todo, ctx);
         for (final r in targets) {
           final o = res[r.id];
-          if (o == null) continue;
+          if (o == null || o.translation.trim().isEmpty) continue;
           r.translation = postProcessArabic(o.translation, settings);
           r.alternatives = o.alternatives.map((a) => postProcessArabic(a, settings)).toList();
+          if (o.speaker.isNotEmpty) r.speaker = o.speaker;
+          r.qaScore = o.score;
+          r.qaNotes = o.notes;
+          mem.rememberLine(r.sourceText, r.translation, approved: false);
         }
       } finally {
         if (own) await prov.dispose();
       }
     }
-    if (page.stage.index < PageStage.translated.index) page.stage = PageStage.translated;
+    if (page.stage.index < PageStage.translated.index &&
+        page.regions.any((r) => r.translation.trim().isNotEmpty)) {
+      page.stage = PageStage.translated;
+    }
     page.error = null;
     store.touch(p);
+  }
+
+  /// Quality check: reviews the existing translations of the page (AI review
+  /// with the online translator, offline rules otherwise), applies the
+  /// corrections and stores a score + notes on every region.
+  /// Returns how many lines were changed.
+  Future<int> reviewTranslations(Project p, ComicPage page,
+      {Set<String>? onlyIds, TranslationProvider? provider}) async {
+    final targets = page.regions
+        .where((r) =>
+            r.translate &&
+            r.translation.trim().isNotEmpty &&
+            (onlyIds == null || onlyIds.contains(r.id)))
+        .toList();
+    if (targets.isEmpty) return 0;
+    final own = provider == null;
+    final prov = provider ?? buildProvider(settings);
+    int changed = 0;
+    try {
+      final items = [for (final r in targets) _item(r, page, draft: r.translation)];
+      final ctx = await _context(p, page, items.map((e) => e.text).join(' '));
+      final res = await prov.review(items, ctx);
+      final mem = await memoryOf(p);
+      for (final r in targets) {
+        final o = res[r.id];
+        if (o == null) continue;
+        final t = postProcessArabic(o.translation, settings);
+        if (t.isNotEmpty && t != r.translation) {
+          r.alternatives = [r.translation, ...r.alternatives.where((a) => a != t)].take(4).toList();
+          r.translation = t;
+          mem.rememberLine(r.sourceText, t, approved: false);
+          changed++;
+        }
+        r.qaScore = o.score;
+        r.qaNotes = o.notes;
+      }
+    } finally {
+      if (own) await prov.dispose();
+    }
+    store.touch(p);
+    return changed;
+  }
+
+  /// Stores a translation the user confirmed or edited.
+  Future<void> approveLine(Project p, TextRegion r) async {
+    if (r.sourceText.trim().isEmpty || r.translation.trim().isEmpty) return;
+    memory.remember(r.sourceText, r.translation);
+    (await memoryOf(p)).rememberLine(r.sourceText, r.translation, approved: true);
   }
 
   /// Last translated lines of a page (context for the next page).
@@ -128,8 +262,8 @@ class PageProcessor {
 
   // ---- 5: clean -----------------------------------------------------------
 
-  String _newVersionPath(ComicPage page) =>
-      'pages/${page.id}/clean_${DateTime.now().microsecondsSinceEpoch}.png';
+  String _newVersionPath(ComicPage page, [String prefix = 'clean']) =>
+      'pages/${page.id}/${prefix}_${DateTime.now().microsecondsSinceEpoch}.png';
 
   void _pushVersion(ComicPage page, String rel) {
     if (page.cleanIndex < page.cleanVersions.length - 1) {
@@ -139,22 +273,79 @@ class PageProcessor {
     page.cleanIndex = page.cleanVersions.length - 1;
   }
 
+  static CleanTarget targetOf(TextRegion r) =>
+      CleanTarget(r.textRect, r.bubbleRect, r.fillColor != null);
+
   /// Removes the English text of all regions marked "clean". Always starts
-  /// from the untouched original, which is never overwritten.
+  /// from the untouched original, which is never overwritten. Every cleaned
+  /// area is re-checked and leftover lettering is removed automatically.
   Future<CleanReport> autoClean(Project p, ComicPage page) async {
-    final targets = page.regions
-        .where((r) => r.clean)
-        .map((r) => CleanTarget(r.textRect, r.bubbleRect, r.fillColor != null))
-        .toList();
+    final targets = page.regions.where((r) => r.clean).map(targetOf).toList();
     final rel = _newVersionPath(page);
     final out = store.abs(p, rel);
     final base = originalPath(p, page);
     await File(out).parent.create(recursive: true);
-    final report = await Isolate.run(() => runAutoClean(AutoCleanArgs(base, out, targets)));
+    final report = await Isolate.run(
+        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: base)));
     _pushVersion(page, rel);
     if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
     store.touch(p);
     return report;
+  }
+
+  /// Removes the text of [regions] only, on top of the current image (other
+  /// edits are kept).
+  Future<CleanReport> cleanRegions(Project p, ComicPage page, List<TextRegion> regions) async {
+    final targets = regions.map(targetOf).toList();
+    final rel = _newVersionPath(page);
+    final out = store.abs(p, rel);
+    final base = displayPath(p, page);
+    final orig = originalPath(p, page);
+    await File(out).parent.create(recursive: true);
+    final report = await Isolate.run(
+        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: orig)));
+    _pushVersion(page, rel);
+    if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
+    store.touch(p);
+    return report;
+  }
+
+  /// Brings back the original pixels inside [rect] as a new version.
+  Future<void> restoreArea(Project p, ComicPage page, Rect rect) async {
+    final rel = _newVersionPath(page);
+    final out = store.abs(p, rel);
+    final base = displayPath(p, page);
+    final orig = originalPath(p, page);
+    await Isolate.run(() => runRestoreArea(RestoreArgs(base, orig, out, rect)));
+    _pushVersion(page, rel);
+    store.touch(p);
+  }
+
+  /// Applies image repairs. With [preview] the result is written to a
+  /// temporary file that is NOT added to the page history (for
+  /// before/after review); otherwise it becomes the new current version.
+  Future<String> applyRepairs(Project p, ComicPage page, List<RepairOp> ops,
+      {bool preview = false}) async {
+    final rel = _newVersionPath(page, preview ? 'preview' : 'clean');
+    final out = store.abs(p, rel);
+    final base = displayPath(p, page);
+    final orig = originalPath(p, page);
+    final texts = page.regions.where((r) => r.clean).map((r) => r.textRect).toList();
+    await File(out).parent.create(recursive: true);
+    await Isolate.run(() => runRepairs(RepairArgs(base, orig, out, ops, texts)));
+    if (!preview) {
+      _pushVersion(page, rel);
+      store.touch(p);
+    }
+    return out;
+  }
+
+  /// Adopts a preview file produced by [applyRepairs] as the new version.
+  void adoptPreview(Project p, ComicPage page, String absPath) {
+    final root = store.projectDir(p.id).path;
+    if (!absPath.startsWith(root)) return;
+    _pushVersion(page, absPath.substring(root.length + 1));
+    store.touch(p);
   }
 
   /// Applies manual erase / paint / restore strokes as a new version.
@@ -189,5 +380,6 @@ class PageProcessor {
   Future<void> dispose() async {
     await _ocr?.dispose();
     _ocr = null;
+    await projectMemories.flushAll();
   }
 }

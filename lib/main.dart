@@ -73,6 +73,7 @@ class _ComicsStudioAppState extends State<ComicsStudioApp>
     // Make sure every pending edit hits the disk before Android may kill us.
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       widget.store.flushAll();
+      widget.processor.projectMemories.flushAll();
     }
   }
 

@@ -5,12 +5,18 @@ import '../../engine/cleaner.dart';
 import '../../engine/lettering.dart';
 import '../../l10n.dart';
 import '../../models/models.dart';
+import '../../services/export_service.dart';
+import '../../services/page_doctor.dart';
 import '../../services/page_processor.dart';
+import '../../services/settings.dart';
 import '../../services/translation_service.dart';
 import '../color_picker.dart';
 import '../dialogs.dart';
+import '../export_sheet.dart';
 import '../glossary_screen.dart';
+import '../project_memory_screen.dart';
 import '../theme.dart';
+import 'ai_report_sheet.dart';
 import 'editor_controller.dart';
 import 'page_canvas.dart';
 
@@ -65,9 +71,13 @@ class _EditorScreenState extends State<EditorScreen> {
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
-        final panelH = c.mode == EditorMode.translate
-            ? mq.size.height * 0.46
-            : (c.mode == EditorMode.letter && c.selected != null ? mq.size.height * 0.40 : 150.0);
+        final h = mq.size.height;
+        final panelH = switch (c.mode) {
+          EditorMode.translate => h * 0.46,
+          EditorMode.letter => c.selected != null ? h * 0.40 : h * 0.26,
+          EditorMode.clean || EditorMode.ai => h * 0.40,
+          _ => h * 0.30,
+        };
         return PopScope(
           canPop: c.busy == null,
           child: Scaffold(
@@ -79,7 +89,7 @@ class _EditorScreenState extends State<EditorScreen> {
                   key: ValueKey('canvas_${c.page.id}'),
                   c: c,
                   viewPadding: EdgeInsets.only(
-                      top: mq.padding.top + 70, bottom: panelH + 90, left: 12, right: 12),
+                      top: mq.padding.top + 70, bottom: panelH + 96, left: 12, right: 12),
                 ),
               ),
               Positioned(
@@ -94,7 +104,15 @@ class _EditorScreenState extends State<EditorScreen> {
                 bottom: mq.padding.bottom + 10,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.easeOutCubic,
+                    transitionBuilder: (child, a) => FadeTransition(
+                      opacity: a,
+                      child: SlideTransition(
+                        position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(a),
+                        child: child,
+                      ),
+                    ),
                     child: ConstrainedBox(
                       key: ValueKey('${c.mode}_${c.selectedId != null}'),
                       constraints: BoxConstraints(maxHeight: panelH),
@@ -102,25 +120,10 @@ class _EditorScreenState extends State<EditorScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  _ModeBar(c: c),
+                  _Dock(c: c),
                 ]),
               ),
-              if (c.busy != null)
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: Colors.black54,
-                    child: Center(
-                      child: Glass(
-                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          const CircularProgressIndicator(),
-                          const SizedBox(height: 14),
-                          Text(c.busy!, style: const TextStyle(fontWeight: FontWeight.w600)),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
+              if (c.busy != null) _BusyOverlay(c: c),
             ]),
           ),
         );
@@ -138,6 +141,10 @@ class _EditorScreenState extends State<EditorScreen> {
         return _CleanPanel(c: c, run: _run);
       case EditorMode.letter:
         return _LetterPanel(c: c);
+      case EditorMode.ai:
+        return _AiPanel(c: c, run: _run);
+      case EditorMode.export:
+        return _ExportPanel(c: c);
       case EditorMode.compare:
         return _ComparePanel(c: c);
     }
@@ -146,44 +153,108 @@ class _EditorScreenState extends State<EditorScreen> {
 
 // ---------------------------------------------------------------------------
 
+class _BusyOverlay extends StatelessWidget {
+  final EditorController c;
+  const _BusyOverlay({required this.c});
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: ColoredBox(
+        color: Colors.black54,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Glass(
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                SizedBox(
+                  width: 54,
+                  height: 54,
+                  child: Stack(alignment: Alignment.center, children: [
+                    CircularProgressIndicator(
+                      value: c.busyProgress,
+                      strokeWidth: 4,
+                      backgroundColor: AppColors.glassBorder,
+                    ),
+                    const Icon(Icons.auto_awesome_rounded, size: 22, color: AppColors.accent2),
+                  ]),
+                ),
+                const SizedBox(height: 16),
+                Text(c.busy!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                if (c.busyDetail != null) ...[
+                  const SizedBox(height: 6),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    child: Text(c.busyDetail!,
+                        key: ValueKey(c.busyDetail),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: AppColors.textDim, fontSize: 12.5)),
+                  ),
+                ],
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _TopBar extends StatelessWidget {
   final EditorController c;
   const _TopBar({required this.c});
   @override
   Widget build(BuildContext context) {
     final n = c.chapter.pages.length;
+    final idle = c.busy == null;
     return Glass(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-      radius: BorderRadius.circular(20),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+      radius: BorderRadius.circular(22),
       child: Row(children: [
         IconButton(
           icon: const BackButtonIcon(),
-          onPressed: c.busy == null ? () => Navigator.of(context).maybePop() : null,
+          onPressed: idle ? () => Navigator.of(context).maybePop() : null,
         ),
         IconButton(
+          visualDensity: VisualDensity.compact,
           tooltip: context.tr('prevPage'),
           icon: const Icon(Icons.chevron_left_rounded),
-          onPressed: c.busy == null && c.pageIndex > 0 ? () => c.goTo(c.pageIndex - 1) : null,
+          onPressed: idle && c.pageIndex > 0 ? () => c.goTo(c.pageIndex - 1) : null,
         ),
         Expanded(
-          child: Text('${context.tr('page')} ${c.pageIndex + 1}/$n',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.w700)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('${context.tr('page')} ${c.pageIndex + 1}/$n',
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+            Text(context.tr('stage_${c.page.stage.name}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: AppColors.textDim, fontSize: 10.5)),
+          ]),
         ),
         IconButton(
+          visualDensity: VisualDensity.compact,
           tooltip: context.tr('nextPage'),
           icon: const Icon(Icons.chevron_right_rounded),
-          onPressed:
-              c.busy == null && c.pageIndex < n - 1 ? () => c.goTo(c.pageIndex + 1) : null,
+          onPressed: idle && c.pageIndex < n - 1 ? () => c.goTo(c.pageIndex + 1) : null,
         ),
         ToolButton(
             icon: Icons.undo_rounded,
             tooltip: context.tr('undo'),
-            onPressed: c.canUndo && c.busy == null ? c.undo : null),
+            onPressed: c.canUndo && idle ? c.undo : null),
         ToolButton(
             icon: Icons.redo_rounded,
             tooltip: context.tr('redo'),
-            onPressed: c.canRedo && c.busy == null ? c.redo : null),
+            onPressed: c.canRedo && idle ? c.redo : null),
+        ToolButton(
+          icon: Icons.compare_rounded,
+          tooltip: context.tr('mode_compare'),
+          active: c.mode == EditorMode.compare,
+          onPressed: idle ? c.toggleCompare : null,
+        ),
         Tooltip(
           message: context.tr('holdOriginal'),
           child: GestureDetector(
@@ -200,9 +271,9 @@ class _TopBar extends StatelessWidget {
               c.refresh();
             },
             child: Padding(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(9),
               child: Icon(Icons.flip_rounded,
-                  color: c.showOriginal ? AppColors.accent2 : Colors.white),
+                  size: 22, color: c.showOriginal ? AppColors.accent2 : Colors.white),
             ),
           ),
         ),
@@ -211,42 +282,63 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-class _ModeBar extends StatelessWidget {
+/// Bottom dock: the editor's workspaces.
+class _Dock extends StatelessWidget {
   final EditorController c;
-  const _ModeBar({required this.c});
+  const _Dock({required this.c});
   @override
   Widget build(BuildContext context) {
-    const icons = {
-      EditorMode.detect: Icons.crop_free_rounded,
-      EditorMode.translate: Icons.translate_rounded,
-      EditorMode.clean: Icons.auto_fix_high_rounded,
-      EditorMode.letter: Icons.text_fields_rounded,
-      EditorMode.compare: Icons.compare_rounded,
-    };
+    const items = [
+      (EditorMode.detect, Icons.crop_free_rounded),
+      (EditorMode.translate, Icons.translate_rounded),
+      (EditorMode.clean, Icons.cleaning_services_rounded),
+      (EditorMode.letter, Icons.text_fields_rounded),
+      (EditorMode.ai, Icons.auto_awesome_rounded),
+      (EditorMode.export, Icons.ios_share_rounded),
+    ];
+    final issueCount = c.issues.length;
     return Glass(
-      padding: const EdgeInsets.all(6),
-      radius: BorderRadius.circular(22),
+      padding: const EdgeInsets.all(5),
+      radius: BorderRadius.circular(24),
       child: Row(children: [
-        for (final m in EditorMode.values)
+        for (final (m, icon) in items)
           Expanded(
-            child: GestureDetector(
-              onTap: c.busy == null ? () => c.setMode(m) : null,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOut,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  gradient: c.mode == m ? AppColors.gradient : null,
+            child: Semantics(
+              button: true,
+              selected: c.mode == m,
+              label: context.tr('mode_${m.name}'),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: c.busy == null ? () => c.setMode(m) : null,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    gradient: c.mode == m ? AppColors.gradient : null,
+                    boxShadow: c.mode == m
+                        ? [BoxShadow(color: AppColors.accent.withValues(alpha: 0.35), blurRadius: 12)]
+                        : null,
+                  ),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Badge(
+                      isLabelVisible: m == EditorMode.ai && issueCount > 0,
+                      label: Text('$issueCount'),
+                      backgroundColor: AppColors.danger,
+                      child: Icon(icon, size: 21,
+                          color: c.mode == m ? Colors.white : AppColors.text.withValues(alpha: 0.85)),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(context.tr('dock_${m.name}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: c.mode == m ? Colors.white : AppColors.textDim)),
+                  ]),
                 ),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(icons[m], size: 21),
-                  const SizedBox(height: 2),
-                  Text(context.tr('mode_${m.name}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-                ]),
               ),
             ),
           ),
@@ -431,19 +523,22 @@ class _TranslatePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final regions = c.page.regions.where((r) => r.translate).toList();
+    final online = context.read<AppSettings>().translator == TranslatorKind.llm;
+    final translated = regions.where((r) => r.translation.trim().isNotEmpty).length;
     return _PanelBox(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Row(children: [
           Expanded(
-            child: FilledButton.icon(
+            child: GradientButton(
+              compact: true,
               onPressed: regions.isEmpty
                   ? null
-                  : () => run(() => c.translatePage(context.tr('translating'))),
-              icon: const Icon(Icons.translate_rounded),
-              label: Text(context.tr('translateMissing')),
+                  : () => run(() => c.translatePage(context.tr(online ? 'aiTranslating' : 'translating'))),
+              icon: Icons.auto_awesome_rounded,
+              label: context.tr(translated == 0 ? 'aiTranslate' : 'translateMissing'),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           IconButton.filledTonal(
             tooltip: context.tr('retranslateAll'),
             onPressed: regions.isEmpty
@@ -454,19 +549,46 @@ class _TranslatePanel extends StatelessWidget {
                           body: context.tr('retranslateAllBody'),
                           action: context.tr('retranslate'));
                       if (ok && context.mounted) {
-                        await c.translatePage(context.tr('translating'), force: true);
+                        await c.translatePage(context.tr('aiTranslating'), force: true);
                       }
                     }),
             icon: const Icon(Icons.refresh_rounded),
           ),
           IconButton.filledTonal(
-            tooltip: context.tr('glossary'),
-            onPressed: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const GlossaryScreen())),
-            icon: const Icon(Icons.menu_book_rounded),
+            tooltip: context.tr('qualityCheck'),
+            onPressed: translated == 0
+                ? null
+                : () => run(() async {
+                      final n = await c.qualityCheck(context.tr('checkingQuality'));
+                      if (context.mounted) {
+                        showMessage(context, context.tr('qualityDone').replaceAll('{n}', '$n'));
+                      }
+                    }),
+            icon: const Icon(Icons.fact_check_rounded),
+          ),
+          IconButton.filledTonal(
+            tooltip: context.tr('translationMemory'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => ProjectMemoryScreen(project: c.project))),
+            icon: const Icon(Icons.psychology_rounded),
           ),
         ]),
-        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 4),
+          child: Row(children: [
+            Icon(online ? Icons.cloud_rounded : Icons.offline_bolt_rounded,
+                size: 14, color: AppColors.textDim),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '${context.tr(online ? 'engineOnline' : 'engineOffline')} • $translated/${regions.length}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: AppColors.textDim, fontSize: 11.5),
+              ),
+            ),
+          ]),
+        ),
         if (regions.isEmpty)
           Padding(
             padding: const EdgeInsets.all(12),
@@ -491,6 +613,12 @@ class _TranslatePanel extends StatelessWidget {
     );
   }
 }
+
+Color qaColor(int score) => score >= 8
+    ? AppColors.success
+    : score >= 6
+        ? AppColors.warning
+        : AppColors.danger;
 
 class _RegionCard extends StatefulWidget {
   final EditorController c;
@@ -554,8 +682,25 @@ class _RegionCardState extends State<_RegionCard> {
                   style: const TextStyle(fontSize: 11, color: Colors.black, fontWeight: FontWeight.w800)),
             ),
             const SizedBox(width: 8),
-            Text(context.tr('type_${r.type.name}'),
-                style: const TextStyle(fontSize: 12, color: AppColors.textDim)),
+            Flexible(
+              child: Text(
+                  r.speaker.isNotEmpty
+                      ? '${context.tr('type_${r.type.name}')} • ${r.speaker}'
+                      : context.tr('type_${r.type.name}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: AppColors.textDim)),
+            ),
+            if (r.qaScore != null) ...[
+              const SizedBox(width: 6),
+              Tooltip(
+                message: context.tr('qualityScore'),
+                child: StatusPill(
+                    label: '${r.qaScore}/10',
+                    color: qaColor(r.qaScore!),
+                    icon: Icons.verified_rounded),
+              ),
+            ],
             const Spacer(),
             IconButton(
               visualDensity: VisualDensity.compact,
@@ -605,6 +750,24 @@ class _RegionCardState extends State<_RegionCard> {
             },
             onEditingComplete: () => c.approve(r),
           ),
+          if (r.qaNotes.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Icon(Icons.rate_review_rounded, size: 15, color: AppColors.warning),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(r.qaNotes.join('\n'),
+                      style: const TextStyle(fontSize: 11.5, color: AppColors.textDim, height: 1.35)),
+                ),
+              ]),
+            ),
+          ],
           if (r.alternatives.isNotEmpty) ...[
             const SizedBox(height: 6),
             Wrap(spacing: 6, runSpacing: 6, children: [
@@ -639,116 +802,433 @@ class _CleanPanel extends StatelessWidget {
   final _Runner run;
   const _CleanPanel({required this.c, required this.run});
 
+  List<String> _steps(BuildContext context) =>
+      [context.tr('detecting'), context.tr('removingText'), context.tr('checkingResult')];
+
+  Future<void> _remove(BuildContext context, {required bool selectedOnly}) => run(() async {
+        final rep = await c.removeText(context.tr('removeTextBusy'), _steps(context),
+            selectedOnly: selectedOnly);
+        if (!context.mounted) return;
+        if (rep == null) {
+          showMessage(context, context.tr('nothingToRemove'), error: true);
+          return;
+        }
+        var msg = context.tr('cleanedN').replaceAll('{n}', '${rep.cleaned}');
+        if (rep.repaired > 0) msg += ' • ${context.tr('remnantsFixed').replaceAll('{n}', '${rep.repaired}')}';
+        showMessage(context, msg);
+      });
+
   @override
   Widget build(BuildContext context) {
     final maxBrush = (c.page.width + c.page.height) / 2 * 0.08 + 10;
+    final sel = c.selected;
+    final brushTools = c.drawEnabled && (c.brushMode == BrushMode.heal || c.brushMode == BrushMode.restore || c.brushMode == BrushMode.paint);
     return _PanelBox(
       child: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // One-tap text removal.
           Row(children: [
             Expanded(
-              child: FilledButton.icon(
-                onPressed: c.page.regions.every((r) => !r.clean)
-                    ? null
-                    : () => run(() async {
-                          final rep = await c.autoClean(context.tr('cleaning'));
-                          if (context.mounted) {
-                            showMessage(context,
-                                context.tr('cleanedN').replaceAll('{n}', '${rep.cleaned}'));
-                          }
-                        }),
-                icon: const Icon(Icons.auto_fix_high_rounded),
-                label: Text(context.tr('autoClean')),
+              child: GradientButton(
+                onPressed: () => _remove(context, selectedOnly: false),
+                icon: Icons.format_clear_rounded,
+                label: context.tr('removeText'),
               ),
             ),
-            const SizedBox(width: 8),
-            ToolButton(
-              icon: c.drawEnabled ? Icons.brush_rounded : Icons.pan_tool_alt_rounded,
-              tooltip: c.drawEnabled ? context.tr('drawOn') : context.tr('drawOff'),
-              active: c.drawEnabled,
-              onPressed: () {
-                c.drawEnabled = !c.drawEnabled;
-                c.eyedropper = false;
-                c.refresh();
-              },
-            ),
-            ToolButton(
-              icon: Icons.restart_alt_rounded,
-              tooltip: context.tr('revertOriginal'),
-              onPressed: c.page.cleanIndex < 0 ? null : c.revertToOriginal,
-            ),
+            if (sel != null) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _remove(context, selectedOnly: true),
+                  icon: const Icon(Icons.highlight_alt_rounded),
+                  label: Text(context.tr('removeSelected'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+              ),
+            ],
           ]),
           const SizedBox(height: 8),
           Row(children: [
-            for (final m in BrushMode.values)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: 6),
-                child: ChoiceChip(
-                  label: Text(context.tr('brush_${m.name}')),
-                  selected: c.brushMode == m,
-                  showCheckmark: false,
-                  onSelected: (_) {
-                    c.brushMode = m;
-                    c.drawEnabled = true;
-                    c.eyedropper = false;
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.auto_fix_high_rounded,
+                label: context.tr('aiCleanup'),
+                onTap: c.page.cleanIndex < 0 && c.page.regions.every((r) => !r.clean || r.translation.isEmpty)
+                    ? null
+                    : () => openCleanup(context, c),
+              ),
+            ),
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.healing_rounded,
+                label: context.tr('eraser'),
+                active: c.drawEnabled && c.brushMode == BrushMode.heal,
+                onTap: () {
+                  final on = !(c.drawEnabled && c.brushMode == BrushMode.heal);
+                  c.brushMode = BrushMode.heal;
+                  c.drawEnabled = on;
+                  c.eyedropper = false;
+                  c.refresh();
+                },
+              ),
+            ),
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.settings_backup_restore_rounded,
+                label: context.tr('restoreBrush'),
+                active: c.drawEnabled && c.brushMode == BrushMode.restore,
+                onTap: () {
+                  final on = !(c.drawEnabled && c.brushMode == BrushMode.restore);
+                  c.brushMode = BrushMode.restore;
+                  c.drawEnabled = on;
+                  c.eyedropper = false;
+                  c.refresh();
+                },
+              ),
+            ),
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.format_paint_rounded,
+                label: context.tr('brush_paint'),
+                active: c.drawEnabled && c.brushMode == BrushMode.paint,
+                onTap: () {
+                  final on = !(c.drawEnabled && c.brushMode == BrushMode.paint);
+                  c.brushMode = BrushMode.paint;
+                  c.drawEnabled = on;
+                  c.eyedropper = false;
+                  c.refresh();
+                },
+              ),
+            ),
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.history_rounded,
+                label: context.tr('revertOriginalShort'),
+                onTap: c.page.cleanIndex < 0
+                    ? null
+                    : () async {
+                        final ok = await confirm(context,
+                            title: context.tr('revertOriginal'),
+                            body: context.tr('revertOriginalBody'),
+                            action: context.tr('restore'));
+                        if (ok) c.revertToOriginal();
+                      },
+              ),
+            ),
+          ]),
+          if (sel != null && c.page.cleanIndex >= 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: TextButton.icon(
+                onPressed: () => run(() => c.restoreSelected(context.tr('restoring'))),
+                icon: const Icon(Icons.undo_rounded, size: 18),
+                label: Text(context.tr('restoreSelectedArea')),
+              ),
+            ),
+          if (brushTools) ...[
+            const SizedBox(height: 6),
+            Row(children: [
+              const Icon(Icons.circle, size: 9, color: AppColors.textDim),
+              Expanded(
+                child: Slider(
+                  min: 2,
+                  max: maxBrush,
+                  value: c.effectiveBrush.clamp(2, maxBrush),
+                  onChanged: (v) {
+                    c.brushSize = v;
                     c.refresh();
                   },
                 ),
               ),
-            if (c.brushMode == BrushMode.paint) ...[
-              GestureDetector(
-                onTap: () async {
-                  final col = await pickColor(context, c.paintColor);
-                  if (col != null) {
-                    c.paintColor = col;
-                    c.refresh();
-                  }
-                },
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: Color(c.paintColor),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2),
+              const Icon(Icons.circle, size: 20, color: AppColors.textDim),
+              if (c.brushMode == BrushMode.paint) ...[
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: () async {
+                    final col = await pickColor(context, c.paintColor);
+                    if (col != null) {
+                      c.paintColor = col;
+                      c.refresh();
+                    }
+                  },
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: Color(c.paintColor),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: context.tr('eyedropper'),
-                icon: Icon(Icons.colorize_rounded,
-                    color: c.eyedropper ? AppColors.accent2 : Colors.white),
-                onPressed: () {
-                  c.eyedropper = !c.eyedropper;
-                  c.refresh();
-                },
-              ),
-            ],
-          ]),
-          Row(children: [
-            const Icon(Icons.circle, size: 10),
-            Expanded(
-              child: Slider(
-                min: 2,
-                max: maxBrush,
-                value: c.effectiveBrush.clamp(2, maxBrush),
-                onChanged: (v) {
-                  c.brushSize = v;
-                  c.refresh();
-                },
-              ),
-            ),
-            const Icon(Icons.circle, size: 22),
-          ]),
+                IconButton(
+                  tooltip: context.tr('eyedropper'),
+                  icon: Icon(Icons.colorize_rounded,
+                      color: c.eyedropper ? AppColors.accent2 : Colors.white),
+                  onPressed: () {
+                    c.eyedropper = !c.eyedropper;
+                    c.refresh();
+                  },
+                ),
+              ],
+            ]),
+          ],
+          const SizedBox(height: 4),
           Text(
             c.eyedropper
                 ? context.tr('eyedropperHint')
                 : c.drawEnabled
                     ? context.tr('brushHint_${c.brushMode.name}')
-                    : context.tr('panHint'),
+                    : context.tr('removeTextHint'),
             textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.textDim, fontSize: 12),
+            style: const TextStyle(color: AppColors.textDim, fontSize: 11.5),
           ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _MiniTool extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool active;
+  const _MiniTool({required this.icon, required this.label, this.onTap, this.active = false});
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: onTap == null ? 0.4 : 1,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            gradient: active ? AppColors.gradient : null,
+            color: active ? null : AppColors.glass,
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 20),
+            const SizedBox(height: 3),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// AI tools
+
+class _AiPanel extends StatelessWidget {
+  final EditorController c;
+  final _Runner run;
+  const _AiPanel({required this.c, required this.run});
+
+  @override
+  Widget build(BuildContext context) {
+    final hasRegions = c.page.regions.isNotEmpty;
+    final translated = c.page.regions.any((r) => r.translation.trim().isNotEmpty);
+    final issues = c.issues;
+    final errors = issues.where((i) => i.severity == IssueSeverity.error).length;
+    return _PanelBox(
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ToolTile(
+            icon: Icons.radar_rounded,
+            title: context.tr('aiInspect'),
+            subtitle: context.tr('aiInspectHint'),
+            highlight: true,
+            onTap: !hasRegions
+                ? null
+                : () => run(() async {
+                      final found = await c.inspect(context.tr('inspecting'));
+                      if (context.mounted) {
+                        await showInspectionSheet(context, c, issues: found, title: context.tr('aiInspect'));
+                      }
+                    }),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: ToolTile(
+                icon: Icons.auto_fix_high_rounded,
+                title: context.tr('aiCleanup'),
+                subtitle: context.tr('aiCleanupShort'),
+                gradient: AppColors.warmGradient,
+                onTap: !hasRegions ? null : () => openCleanup(context, c),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ToolTile(
+                icon: Icons.build_circle_rounded,
+                title: context.tr('autoFix'),
+                subtitle: context.tr('autoFixShort'),
+                gradient: AppColors.tinted(AppColors.success),
+                onTap: !hasRegions
+                    ? null
+                    : () => run(() async {
+                          final rep = await c.autoRepair(context.tr('autoFixing'));
+                          if (context.mounted) {
+                            await showInspectionSheet(context, c, report: rep, title: context.tr('autoFix'));
+                          }
+                        }),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          ToolTile(
+            icon: Icons.fact_check_rounded,
+            title: context.tr('qualityCheck'),
+            subtitle: context.tr('qualityCheckHint'),
+            gradient: AppColors.tinted(AppColors.blue),
+            onTap: !translated
+                ? null
+                : () => run(() async {
+                      final n = await c.qualityCheck(context.tr('checkingQuality'));
+                      if (!context.mounted) return;
+                      showMessage(context, context.tr('qualityDone').replaceAll('{n}', '$n'));
+                      c.setMode(EditorMode.translate);
+                    }),
+          ),
+          if (issues.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => showInspectionSheet(context, c, issues: issues, title: context.tr('aiInspect')),
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: (errors > 0 ? AppColors.danger : AppColors.warning).withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                      color: (errors > 0 ? AppColors.danger : AppColors.warning).withValues(alpha: 0.4)),
+                ),
+                child: Row(children: [
+                  Icon(Icons.report_rounded, color: errors > 0 ? AppColors.danger : AppColors.warning),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(context.tr('openIssues').replaceAll('{n}', '${issues.length}'),
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: context.tr('hideMarks'),
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: c.clearIssues,
+                  ),
+                ]),
+              ),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// Opens AI COMIC CLEANUP: choose auto or review mode.
+Future<void> openCleanup(BuildContext context, EditorController c) async {
+  final mode = await showModalBottomSheet<String>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SectionHeader(context.tr('aiCleanup'), icon: Icons.auto_fix_high_rounded),
+          Text(context.tr('aiCleanupHint'),
+              style: const TextStyle(color: AppColors.textDim, fontSize: 13, height: 1.45)),
+          const SizedBox(height: 14),
+          ToolTile(
+            icon: Icons.bolt_rounded,
+            title: context.tr('autoCleanup'),
+            subtitle: context.tr('autoCleanupHint'),
+            highlight: true,
+            onTap: () => Navigator.pop(ctx, 'auto'),
+          ),
+          const SizedBox(height: 8),
+          ToolTile(
+            icon: Icons.checklist_rounded,
+            title: context.tr('reviewMode'),
+            subtitle: context.tr('reviewModeHint'),
+            gradient: AppColors.tinted(AppColors.blue),
+            onTap: () => Navigator.pop(ctx, 'review'),
+          ),
+        ]),
+      ),
+    ),
+  );
+  if (mode == null || !context.mounted) return;
+  await c.guard(() async {
+    if (mode == 'auto') {
+      final rep = await c.autoRepair(context.tr('cleaningUp'), imageOnly: true);
+      if (context.mounted) {
+        await showInspectionSheet(context, c, report: rep, title: context.tr('aiCleanup'));
+      }
+    } else {
+      final (found, preview) = await c.reviewCleanup(context.tr('inspecting'));
+      if (context.mounted) {
+        await showInspectionSheet(context, c,
+            issues: found, previewPath: preview, reviewMode: true, title: context.tr('aiCleanup'));
+      }
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Export
+
+class _ExportPanel extends StatelessWidget {
+  final EditorController c;
+  const _ExportPanel({required this.c});
+  @override
+  Widget build(BuildContext context) {
+    final p = c.project;
+    final ch = c.chapter;
+    return _PanelBox(
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ToolTile(
+            icon: Icons.image_rounded,
+            title: context.tr('exportPage'),
+            subtitle: context.tr('exportPageHint'),
+            highlight: true,
+            onTap: () => showExportSheet(context, p, [c.page], '${p.name} - ${c.pageIndex + 1}',
+                initial: ExportFormat.png),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: ToolTile(
+                icon: Icons.folder_zip_rounded,
+                title: context.tr('exportChapter'),
+                subtitle: '${ch.pages.length} ${context.tr('pagesShort')}',
+                gradient: AppColors.tinted(AppColors.blue),
+                onTap: () => showExportSheet(context, p, ch.pages, '${p.name} - ${ch.name}',
+                    initial: ExportFormat.zip),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ToolTile(
+                icon: Icons.picture_as_pdf_rounded,
+                title: context.tr('exportPdf'),
+                subtitle: ch.name,
+                gradient: AppColors.warmGradient,
+                onTap: () => showExportSheet(context, p, ch.pages, '${p.name} - ${ch.name}',
+                    initial: ExportFormat.pdf),
+              ),
+            ),
+          ]),
         ]),
       ),
     );

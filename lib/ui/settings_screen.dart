@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../ai/llm_client.dart';
 import '../engine/lettering.dart';
 import '../l10n.dart';
 import '../services/settings.dart';
@@ -84,10 +85,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     final s = context.read<AppSettings>();
     setState(() => _testing = true);
-    final p = LlmTranslationProvider(
-        baseUrl: s.llmBaseUrl, model: s.llmModel, apiKey: s.apiKey ?? '');
+    final p = AiTranslationProvider(LlmClient.fromSettings(s));
     try {
-      final r = await p.translate(const [TranslationItem('1', "Hey! What's up, buddy?", 'speech')],
+      final r = await p.translate(
+          const [TranslationItem('1', "Hey! What's up, buddy? Long time no see!", 'speech', maxChars: 40)],
           TranslationContext(const [], const [], s));
       if (mounted) {
         showMessage(context, '${context.tr('testOk')}: ${r['1']?.translation ?? ''}');
@@ -100,15 +101,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Widget _section(String title, List<Widget> children) => Padding(
+  Widget _section(String title, List<Widget> children, {IconData icon = Icons.tune_rounded}) =>
+      Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: Glass(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title,
-                style: const TextStyle(
-                    fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.accent2)),
-            const SizedBox(height: 6),
+            SectionHeader(title, icon: icon),
             ...children,
           ]),
         ),
@@ -118,11 +117,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final s = context.watch<AppSettings>();
     return Scaffold(
+      backgroundColor: Colors.transparent,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(title: Text(context.tr('settings'))),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 40),
+      body: AuroraBackground(
+       intensity: 0.7,
+       child: ListView(
+        padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + kToolbarHeight, bottom: 40),
         children: [
-          _section(context.tr('interface'), [
+          _section(icon: Icons.translate_rounded, context.tr('interface'), [
             Text(context.tr('language')),
             const SizedBox(height: 6),
             SegmentedButton<String>(
@@ -160,7 +163,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: (v) => s.update((s) => s.defaultFont = v ?? 'Tajawal'),
             ),
           ]),
-          _section(context.tr('translationEngine'), [
+          _section(icon: Icons.auto_awesome_rounded, context.tr('translationEngine'), [
             RadioGroup<TranslatorKind>(
               groupValue: s.translator,
               onChanged: (v) => s.update((s) => s.translator = v ?? TranslatorKind.onDevice),
@@ -203,7 +206,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ]),
           ]),
           if (s.translator == TranslatorKind.llm)
-            _section(context.tr('onlineSetup'), [
+            _section(icon: Icons.key_rounded, context.tr('onlineSetup'), [
               DropdownButtonFormField<String>(
                 initialValue: llmPresets.any((p) => p.id == s.llmPreset) ? s.llmPreset : 'custom',
                 decoration: InputDecoration(labelText: context.tr('provider')),
@@ -274,22 +277,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
             ]),
-          _section(context.tr('translationStyle'), [
-            DropdownButtonFormField<ArabicDialect>(
-              initialValue: s.dialect,
-              decoration: InputDecoration(labelText: context.tr('dialect')),
-              items: [
-                for (final d in ArabicDialect.values)
-                  DropdownMenuItem(value: d, child: Text(context.tr('dialect_${d.name}'))),
+          _section(icon: Icons.record_voice_over_rounded, context.tr('translationStyle'), [
+            Text(context.tr('arabicStyle')),
+            const SizedBox(height: 6),
+            SegmentedButton<ArabicRegister>(
+              showSelectedIcon: false,
+              segments: [
+                for (final r in ArabicRegister.values)
+                  ButtonSegment(value: r, label: Text(context.tr('register_${r.name}'))),
               ],
-              onChanged: (v) => s.update((s) => s.dialect = v ?? ArabicDialect.msaSimple),
+              selected: {s.register},
+              onSelectionChanged: (v) => s.update((s) => s.register = v.first),
             ),
+            const SizedBox(height: 6),
+            Text(context.tr('registerHint_${s.register.name}'),
+                style: const TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.4)),
+            if (s.register == ArabicRegister.casual) ...[
+              const SizedBox(height: 10),
+              DropdownButtonFormField<ArabicDialect>(
+                initialValue: s.casualDialect,
+                decoration: InputDecoration(labelText: context.tr('dialect')),
+                items: [
+                  for (final d in casualDialects)
+                    DropdownMenuItem(value: d, child: Text(context.tr('dialect_${d.name}'))),
+                ],
+                onChanged: (v) => s.update((s) => s.dialect = v ?? ArabicDialect.levantine),
+              ),
+            ],
             if (s.translator == TranslatorKind.onDevice)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(context.tr('dialectOnlineOnly'),
-                    style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                    style: const TextStyle(color: AppColors.warning, fontSize: 12)),
               ),
+            if (s.translator == TranslatorKind.llm) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(context.tr('deepContext')),
+                subtitle: Text(context.tr('deepContextHint'),
+                    style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                value: s.deepContext,
+                onChanged: (v) => s.update((s) => s.deepContext = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(context.tr('aiReview')),
+                subtitle: Text(context.tr('aiReviewHint'),
+                    style: const TextStyle(color: AppColors.textDim, fontSize: 12)),
+                value: s.aiReview,
+                onChanged: (v) => s.update((s) => s.aiReview = v),
+              ),
+            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(context.tr('altTranslations')),
@@ -342,16 +380,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   .push(MaterialPageRoute(builder: (_) => const GlossaryScreen())),
             ),
           ]),
-          _section(context.tr('aboutFeatures'), [
+          _section(icon: Icons.info_outline_rounded, context.tr('aboutFeatures'), [
             _feature(context, Icons.wifi_off_rounded, AppColors.success, 'featOffline'),
             _feature(context, Icons.wifi_rounded, AppColors.warning, 'featOnline'),
             _feature(context, Icons.lock_rounded, AppColors.accent2, 'featPrivacy'),
           ]),
           Center(
-            child: Text('COMICS STUDIO 1.0.0',
+            child: Text('COMICS STUDIO 2.0.0',
                 style: TextStyle(color: AppColors.textDim.withValues(alpha: 0.6), fontSize: 12)),
           ),
         ],
+       ),
       ),
     );
   }

@@ -18,6 +18,8 @@ class LlmPreset {
 }
 
 const llmPresets = <LlmPreset>[
+  LlmPreset('anthropic', 'Anthropic Claude', 'https://api.anthropic.com/v1',
+      'claude-sonnet-5-5'),
   LlmPreset('gemini', 'Google Gemini',
       'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash'),
   LlmPreset('openai', 'OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'),
@@ -30,6 +32,15 @@ const llmPresets = <LlmPreset>[
 ];
 
 enum ArabicDialect { msaSimple, egyptian, levantine, gulf, msaFormal }
+
+/// Register of the Arabic dialogue.
+/// natural  – easy, modern Arabic as in professional comic localisation;
+/// casual   – everyday spoken Arabic in the chosen dialect;
+/// standard – correct Modern Standard Arabic (فصحى) that still reads as speech.
+enum ArabicRegister { natural, casual, standard }
+
+/// Colloquial dialects available for the casual register.
+const casualDialects = [ArabicDialect.levantine, ArabicDialect.egyptian, ArabicDialect.gulf];
 
 enum ReadingOrder { leftToRight, rightToLeft }
 
@@ -47,6 +58,14 @@ class AppSettings extends ChangeNotifier {
   String llmBaseUrl = llmPresets.first.baseUrl;
   String llmModel = llmPresets.first.model;
   ArabicDialect dialect = ArabicDialect.msaSimple;
+  ArabicRegister register = ArabicRegister.natural;
+
+  /// AI translator: analyse the whole scene (speakers, tone, story so far)
+  /// before translating.
+  bool deepContext = true;
+
+  /// AI translator: a second pass reviews and improves every line.
+  bool aiReview = true;
   bool arabicPunctuation = true;
   bool arabicIndicDigits = false;
   bool sentenceCaseSource = true;
@@ -60,7 +79,18 @@ class AppSettings extends ChangeNotifier {
   String? get apiKey => _apiKey;
   bool get hasApiKey => (_apiKey ?? '').isNotEmpty;
 
+  /// Dialect used when the register is casual.
+  ArabicDialect get casualDialect =>
+      casualDialects.contains(dialect) ? dialect : ArabicDialect.levantine;
+
+  bool get usesAnthropic =>
+      llmPreset == 'anthropic' || llmBaseUrl.contains('anthropic.com');
+
   Locale? get locale => localeCode == 'system' ? null : Locale(localeCode);
+
+  /// Settings stored in [file] (tests).
+  @visibleForTesting
+  factory AppSettings.at(File file) => AppSettings._(file);
 
   static Future<AppSettings> load() async {
     final dir = await getApplicationSupportDirectory();
@@ -87,6 +117,18 @@ class AppSettings extends ChangeNotifier {
     llmModel = j['model'] as String? ?? llmModel;
     dialect = ArabicDialect.values.firstWhere((e) => e.name == j['dialect'],
         orElse: () => ArabicDialect.msaSimple);
+    final reg = j['register'] as String?;
+    register = reg != null
+        ? ArabicRegister.values.firstWhere((e) => e.name == reg,
+            orElse: () => ArabicRegister.natural)
+        // Settings from older versions only had a dialect.
+        : casualDialects.contains(dialect)
+            ? ArabicRegister.casual
+            : dialect == ArabicDialect.msaFormal
+                ? ArabicRegister.standard
+                : ArabicRegister.natural;
+    deepContext = j['deepContext'] as bool? ?? true;
+    aiReview = j['aiReview'] as bool? ?? true;
     arabicPunctuation = j['arPunct'] as bool? ?? true;
     arabicIndicDigits = j['arDigits'] as bool? ?? false;
     sentenceCaseSource = j['sentenceCase'] as bool? ?? true;
@@ -106,6 +148,9 @@ class AppSettings extends ChangeNotifier {
         'baseUrl': llmBaseUrl,
         'model': llmModel,
         'dialect': dialect.name,
+        'register': register.name,
+        'deepContext': deepContext,
+        'aiReview': aiReview,
         'arPunct': arabicPunctuation,
         'arDigits': arabicIndicDigits,
         'sentenceCase': sentenceCaseSource,
