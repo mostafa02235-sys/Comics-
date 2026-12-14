@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -72,11 +73,11 @@ class Raster {
     return (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) ~/ 1000;
   }
 
-  /// Grayscale copy downscaled so the longest side is at most [maxSide].
-  /// Returns the luminance plane and the scale factor (small / original).
-  (Uint8List, int, int, double) luminance({int maxSide = 1600}) {
-    final longSide = width > height ? width : height;
-    final scale = longSide > maxSide ? maxSide / longSide : 1.0;
+  /// Grayscale copy downscaled to at most [maxPixels] pixels.
+  /// Returns the luminance plane, its size and the scale (small / original).
+  (Uint8List, int, int, double) luminance({int maxPixels = 4000000}) {
+    final total = width * height;
+    final scale = total > maxPixels ? math.sqrt(maxPixels / total) : 1.0;
     final w = (width * scale).round().clamp(1, width);
     final h = (height * scale).round().clamp(1, height);
     final out = Uint8List(w * h);

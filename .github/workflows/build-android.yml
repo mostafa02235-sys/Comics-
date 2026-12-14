@@ -1,0 +1,127 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Analyze, test & build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      APK_NAME: COMICS-STUDIO.apk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Prepare release signing (from GitHub Secrets)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "COMICS_KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "COMICS_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "COMICS_KEY_ALIAS=$KEY_ALIAS"
+              echo "COMICS_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "SIGNING=release key (GitHub Secrets)" >> "$GITHUB_ENV"
+            echo "Release signing configured."
+          else
+            echo "SIGNING=debug key (secrets not configured, see README)" >> "$GITHUB_ENV"
+            echo "::warning::Signing secrets are not set. The APK is signed with a temporary debug key."
+          fi
+
+      - name: Build release APK
+        run: flutter build apk --release --target-platform android-arm,android-arm64
+
+      - name: Rename and verify APK
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK_NAME"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK_NAME" | head -5
+          "$BT/aapt2" dump badging "$APK_NAME" | grep -E "^package:|sdkVersion|application-label:" | tee apk-info.txt
+          grep -q "name='com.comics.studio'" apk-info.txt
+          SIZE=$(du -h "$APK_NAME" | cut -f1)
+          {
+            echo "## COMICS STUDIO APK"
+            echo ""
+            echo "- File: \`$APK_NAME\` ($SIZE)"
+            echo "- Signing: $SIGNING"
+            echo "- \`$(head -1 apk-info.txt)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: COMICS-STUDIO-apk
+          path: ${{ env.APK_NAME }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: COMICS STUDIO build ${{ github.run_number }}
+          make_latest: 'true'
+          files: ${{ env.APK_NAME }}
+          body: |
+            **COMICS STUDIO** Android app — install on your phone:
+
+            1. Download **COMICS-STUDIO.apk** below on your Android phone.
+            2. Tap the downloaded file and allow "Install unknown apps" for your browser/files app when Android asks.
+            3. Tap **Install**, then **Open**.
+
+            Always-latest link: https://github.com/${{ github.repository }}/releases/latest/download/COMICS-STUDIO.apk
+
+            Commit: ${{ github.sha }} • Signing: ${{ env.SIGNING }}
+
+      - name: Explain failure
+        if: failure()
+        run: |
+          {
+            echo "## ❌ Build failed"
+            echo ""
+            echo "Open the failed step above to see the exact error (analysis, tests, Gradle build or signing)."
+          } >> "$GITHUB_STEP_SUMMARY"

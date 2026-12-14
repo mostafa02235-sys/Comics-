@@ -1,0 +1,73 @@
+name: comics_studio
+description: "COMICS STUDIO – AI-powered comic & manga translation from English to Arabic."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.9.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  provider: ^6.1.6
+  path_provider: ^2.1.6
+  file_picker: ^13.6.3
+  archive: ^4.7.1
+  image: ^4.13.1
+  pdf: ^3.13.1
+  printing: ^5.15.1
+  google_mlkit_text_recognition: ^1.0.3
+  google_mlkit_translation: ^1.0.3
+  flutter_secure_storage: ^11.2.0
+  http: ^1.7.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: any
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Tajawal
+      fonts:
+        - asset: assets/fonts/Tajawal-Regular.ttf
+        - asset: assets/fonts/Tajawal-Bold.ttf
+          weight: 700
+    - family: Almarai
+      fonts:
+        - asset: assets/fonts/Almarai-Regular.ttf
+        - asset: assets/fonts/Almarai-Bold.ttf
+          weight: 700
+    - family: Lalezar
+      fonts:
+        - asset: assets/fonts/Lalezar-Regular.ttf
+    - family: Harmattan
+      fonts:
+        - asset: assets/fonts/Harmattan-Regular.ttf
+        - asset: assets/fonts/Harmattan-Bold.ttf
+          weight: 700
+    - family: Amiri
+      fonts:
+        - asset: assets/fonts/Amiri-Regular.ttf
+        - asset: assets/fonts/Amiri-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Amiri-Italic.ttf
+          style: italic
+        - asset: assets/fonts/Amiri-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo-Variable.ttf
+    - family: Changa
+      fonts:
+        - asset: assets/fonts/Changa-Variable.ttf
+    - family: Marhey
+      fonts:
+        - asset: assets/fonts/Marhey-Variable.ttf
+    - family: Lemonada
+      fonts:
+        - asset: assets/fonts/Lemonada-Variable.ttf

@@ -155,7 +155,9 @@ class _Fill {
   final int count;
   final bool bounded;
   final bool rectangular;
-  const _Fill(this.box, this.count, this.bounded, this.rectangular);
+  final bool light;
+  const _Fill(this.box, this.count, this.bounded, this.rectangular,
+      [this.light = true]);
 }
 
 /// Flood-fills the balloon background around a text block.
@@ -292,7 +294,7 @@ _Fill? _floodBubble(DetectInput d, Rect textBoxLum, double lineHLum) {
     filledAt(0.04, 0.96),
     filledAt(0.96, 0.96)
   ].where((e) => e).length;
-  return _Fill(box, count, true, corners >= 3);
+  return _Fill(box, count, true, corners >= 3, light);
 }
 
 /// Computes where Arabic lettering should go inside a balloon.
@@ -367,7 +369,9 @@ List<Map<String, dynamic>> detectRegions(DetectInput d) {
     Rect bubble;
     RegionType type;
     bool rectangular = false;
+    int? fillColor;
     if (fill != null && fill.bounded) {
+      fillColor = fill.light ? 0xFFFFFFFF : 0xFF000000;
       bubble = Rect.fromLTRB(fill.box.left / d.scale, fill.box.top / d.scale,
               fill.box.right / d.scale, fill.box.bottom / d.scale)
           .intersect(Rect.fromLTWH(0, 0, d.origW.toDouble(), d.origH.toDouble()));
@@ -392,6 +396,7 @@ List<Map<String, dynamic>> detectRegions(DetectInput d) {
       sourceText: text,
       translate: type != RegionType.sfx,
       clean: type != RegionType.sfx,
+      fillColor: fillColor,
     ));
   }
 

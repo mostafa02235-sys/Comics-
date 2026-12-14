@@ -1,0 +1,426 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../engine/cleaner.dart';
+import '../../engine/lettering.dart';
+import '../../l10n.dart';
+import '../../models/models.dart';
+import '../theme.dart';
+import 'editor_controller.dart';
+
+Color regionColor(RegionType t) {
+  switch (t) {
+    case RegionType.speech:
+      return AppColors.accent2;
+    case RegionType.caption:
+      return AppColors.warning;
+    case RegionType.sfx:
+      return AppColors.pink;
+    case RegionType.other:
+      return AppColors.success;
+  }
+}
+
+/// Decoding limits so huge pages (e.g. long webtoon strips) stay within
+/// memory and GPU texture limits; geometry always stays in full-res pixels.
+int? decodeWidthFor(ComicPage p) {
+  const maxPixels = 24e6;
+  const maxSide = 8192;
+  double f = 1;
+  final px = p.width * p.height.toDouble();
+  if (px > maxPixels) f = math.sqrt(maxPixels / px);
+  final longSide = math.max(p.width, p.height) * f;
+  if (longSide > maxSide) f *= maxSide / longSide;
+  return f < 0.999 ? math.max(1, (p.width * f).round()) : null;
+}
+
+class PageCanvas extends StatefulWidget {
+  final EditorController c;
+  final EdgeInsets viewPadding;
+  const PageCanvas({super.key, required this.c, required this.viewPadding});
+  @override
+  State<PageCanvas> createState() => _PageCanvasState();
+}
+
+class _PageCanvasState extends State<PageCanvas> {
+  final _tc = TransformationController();
+  String? _fittedFor;
+  Size _viewport = Size.zero;
+  double _scale = 1;
+  Offset? _draftStart;
+
+  @override
+  void initState() {
+    super.initState();
+    _tc.addListener(_onTransform);
+  }
+
+  @override
+  void dispose() {
+    _tc.removeListener(_onTransform);
+    _tc.dispose();
+    super.dispose();
+  }
+
+  void _onTransform() {
+    final s = _tc.value.getMaxScaleOnAxis();
+    if ((s - _scale).abs() / _scale > 0.02) setState(() => _scale = s);
+  }
+
+  void _fit() {
+    final page = widget.c.page;
+    final pad = widget.viewPadding;
+    final avail = Size(_viewport.width - pad.horizontal, _viewport.height - pad.vertical);
+    if (avail.width <= 0 || avail.height <= 0) return;
+    double s = math.min(avail.width / page.width, avail.height / page.height);
+    // Very tall pages (webtoons): fit width instead and start at the top.
+    final tall = page.height / page.width > 2.5;
+    if (tall) s = avail.width / page.width;
+    final dx = pad.left + (avail.width - page.width * s) / 2;
+    final dy = tall ? pad.top : pad.top + (avail.height - page.height * s) / 2;
+    _tc.value = Matrix4.identity()
+      ..setEntry(0, 0, s)
+      ..setEntry(1, 1, s)
+      ..setEntry(0, 3, dx)
+      ..setEntry(1, 3, dy);
+    _scale = s;
+  }
+
+  double get _hs => 24 / _scale; // handle size in image pixels
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    final page = c.page;
+    return LayoutBuilder(builder: (context, box) {
+      _viewport = box.biggest;
+      if (_fittedFor != page.id) {
+        _fittedFor = page.id;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(_fit);
+        });
+      }
+      final w = page.width.toDouble(), h = page.height.toDouble();
+      final cacheW = decodeWidthFor(page);
+      final selected = c.selected;
+      final interactiveSelection = selected != null &&
+          (c.mode == EditorMode.detect || c.mode == EditorMode.letter);
+      final brushActive = c.mode == EditorMode.clean && (c.drawEnabled || c.eyedropper);
+      final drawingRegion = c.mode == EditorMode.detect && c.addingRegion;
+      final lockPan = brushActive || drawingRegion;
+
+      return InteractiveViewer(
+        transformationController: _tc,
+        constrained: false,
+        minScale: 0.02,
+        maxScale: 12,
+        panEnabled: !lockPan,
+        boundaryMargin: const EdgeInsets.all(double.infinity),
+        child: SizedBox(
+          width: w,
+          height: h,
+          child: Stack(clipBehavior: Clip.none, children: [
+            // Tap on empty page area clears the selection.
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => c.select(null),
+                child: Image.file(
+                  File(c.displayPath),
+                  key: ValueKey(c.displayPath),
+                  fit: BoxFit.fill,
+                  cacheWidth: cacheW,
+                  gaplessPlayback: true,
+                  filterQuality: FilterQuality.medium,
+                  errorBuilder: (_, e, _) => Container(
+                      color: AppColors.surface2,
+                      alignment: Alignment.center,
+                      child: Text('$e', style: const TextStyle(color: AppColors.danger))),
+                ),
+              ),
+            ),
+            if (c.showLettering && c.mode != EditorMode.detect)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(painter: _LetteringPainter(page.regions, c.revision)),
+                  ),
+                ),
+              ),
+            if (c.mode == EditorMode.compare)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ClipRect(
+                    clipper: _SplitClipper(c.compareSplit),
+                    child: Image.file(File(c.originalPath),
+                        fit: BoxFit.fill, cacheWidth: cacheW, gaplessPlayback: true),
+                  ),
+                ),
+              ),
+            if (c.mode == EditorMode.compare)
+              Positioned(
+                left: w * c.compareSplit - 1.5 / _scale,
+                top: 0,
+                bottom: 0,
+                width: 3 / _scale,
+                child: const IgnorePointer(child: ColoredBox(color: Colors.white)),
+              ),
+            if (c.showOriginal && c.mode != EditorMode.compare)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Image.file(File(c.originalPath),
+                      fit: BoxFit.fill, cacheWidth: cacheW, gaplessPlayback: true),
+                ),
+              ),
+            if (!c.showOriginal) ..._regionOverlays(c, interactiveSelection),
+            if (brushActive) _brushLayer(c, w, h),
+            if (drawingRegion) _draftLayer(c),
+          ]),
+        ),
+      );
+    });
+  }
+
+  List<Widget> _regionOverlays(EditorController c, bool interactive) {
+    final out = <Widget>[];
+    if (c.mode == EditorMode.compare) return out;
+    final layoutMode = c.mode == EditorMode.letter;
+    final cleanMode = c.mode == EditorMode.clean;
+    for (int i = 0; i < c.page.regions.length; i++) {
+      final r = c.page.regions[i];
+      final rect = layoutMode ? r.layoutRect : (cleanMode ? r.textRect : r.bubbleRect);
+      final sel = r.id == c.selectedId;
+      final color = regionColor(r.type);
+      final stroke = (sel ? 2.5 : 1.5) / _scale;
+      if (cleanMode && !r.clean) continue;
+      if (layoutMode && (!r.translate)) continue;
+      out.add(Positioned.fromRect(
+        rect: rect,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: cleanMode ? null : () => c.select(r.id),
+          onPanStart: sel && interactive ? (_) => c.checkpoint() : null,
+          onPanUpdate: sel && interactive
+              ? (d) => c.moveRegion(r, d.delta, layoutOnly: layoutMode)
+              : null,
+          onPanEnd: sel && interactive ? (_) => c.endGesture() : null,
+          child: Container(
+            decoration: BoxDecoration(
+              color: sel ? color.withValues(alpha: 0.12) : null,
+              border: Border.all(
+                  color: color.withValues(alpha: cleanMode ? 0.35 : (sel ? 1 : 0.75)),
+                  width: stroke),
+              borderRadius: BorderRadius.circular(
+                  r.type == RegionType.speech && !layoutMode ? rect.shortestSide * 0.2 : 2 / _scale),
+            ),
+          ),
+        ),
+      ));
+      if (!cleanMode && !layoutMode) {
+        // Reading-order badge.
+        final bs = 22 / _scale;
+        out.add(Positioned(
+          left: rect.left - bs * 0.3,
+          top: rect.top - bs * 0.3,
+          width: bs,
+          height: bs,
+          child: IgnorePointer(
+            child: Container(
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              child: Text('${i + 1}',
+                  style: TextStyle(
+                      fontSize: 12 / _scale,
+                      color: Colors.black,
+                      fontWeight: FontWeight.w800,
+                      height: 1)),
+            ),
+          ),
+        ));
+      }
+      if (sel && interactive) out.addAll(_handles(c, r, rect, layoutMode, color));
+    }
+    return out;
+  }
+
+  List<Widget> _handles(
+      EditorController c, TextRegion r, Rect rect, bool layoutOnly, Color color) {
+    final hs = _hs;
+    Widget handle(Alignment a, Rect Function(Rect, Offset) apply) {
+      final pos = Offset(rect.left + rect.width * (a.x + 1) / 2,
+          rect.top + rect.height * (a.y + 1) / 2);
+      return Positioned(
+        left: pos.dx - hs / 2,
+        top: pos.dy - hs / 2,
+        width: hs,
+        height: hs,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (_) => c.checkpoint(),
+          onPanUpdate: (d) {
+            final cur = layoutOnly ? r.layoutRect : r.bubbleRect;
+            c.resizeRegion(r, apply(cur, d.delta), layoutOnly: layoutOnly);
+          },
+          onPanEnd: (_) => c.endGesture(),
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              border: Border.all(color: color, width: 3 / _scale),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return [
+      handle(Alignment.topLeft,
+          (x, d) => Rect.fromLTRB(x.left + d.dx, x.top + d.dy, x.right, x.bottom)),
+      handle(Alignment.topRight,
+          (x, d) => Rect.fromLTRB(x.left, x.top + d.dy, x.right + d.dx, x.bottom)),
+      handle(Alignment.bottomLeft,
+          (x, d) => Rect.fromLTRB(x.left + d.dx, x.top, x.right, x.bottom + d.dy)),
+      handle(Alignment.bottomRight,
+          (x, d) => Rect.fromLTRB(x.left, x.top, x.right + d.dx, x.bottom + d.dy)),
+    ];
+  }
+
+  Widget _brushLayer(EditorController c, double w, double h) {
+    return Positioned.fill(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: c.eyedropper ? (d) => c.guard(() => c.pickColorAt(d.localPosition)) : null,
+        onPanStart: c.eyedropper
+            ? null
+            : (d) {
+                c.currentStroke
+                  ..clear()
+                  ..add(d.localPosition);
+                c.refresh();
+              },
+        onPanUpdate: c.eyedropper
+            ? null
+            : (d) {
+                final p = d.localPosition;
+                if (c.currentStroke.isEmpty ||
+                    (c.currentStroke.last - p).distance > c.effectiveBrush * 0.25) {
+                  c.currentStroke.add(Offset(p.dx.clamp(0, w), p.dy.clamp(0, h)));
+                  c.refresh();
+                }
+              },
+        onPanEnd: c.eyedropper ? null : (_) => c.guard(() => c.commitStroke(context.tr('applyingBrush'))),
+        child: CustomPaint(
+          painter: _StrokePainter(
+              List.of(c.currentStroke), c.effectiveBrush, c.brushMode, c.paintColor, c.revision),
+        ),
+      ),
+    );
+  }
+
+  Widget _draftLayer(EditorController c) {
+    return Positioned.fill(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanStart: (d) {
+          _draftStart = d.localPosition;
+          c.draftRect = Rect.fromPoints(d.localPosition, d.localPosition);
+          c.refresh();
+        },
+        onPanUpdate: (d) {
+          if (_draftStart == null) return;
+          c.draftRect = Rect.fromPoints(_draftStart!, d.localPosition);
+          c.refresh();
+        },
+        onPanEnd: (_) {
+          final r = c.draftRect;
+          _draftStart = null;
+          if (r != null) c.guard(() => c.addRegion(r, context.tr('readingText')));
+        },
+        child: CustomPaint(painter: _DraftPainter(c.draftRect, _scale)),
+      ),
+    );
+  }
+}
+
+class _SplitClipper extends CustomClipper<Rect> {
+  final double split;
+  _SplitClipper(this.split);
+  @override
+  Rect getClip(Size size) => Rect.fromLTWH(0, 0, size.width * split, size.height);
+  @override
+  bool shouldReclip(_SplitClipper old) => old.split != split;
+}
+
+class _LetteringPainter extends CustomPainter {
+  final List<TextRegion> regions;
+  final int revision;
+  _LetteringPainter(this.regions, this.revision);
+  @override
+  void paint(Canvas canvas, Size size) => paintPageLettering(canvas, regions);
+  @override
+  bool shouldRepaint(_LetteringPainter old) =>
+      old.revision != revision || !identical(old.regions, regions);
+}
+
+class _StrokePainter extends CustomPainter {
+  final List<Offset> pts;
+  final double radius;
+  final BrushMode mode;
+  final int color;
+  final int revision;
+  _StrokePainter(this.pts, this.radius, this.mode, this.color, this.revision);
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (pts.isEmpty) return;
+    final Color c;
+    switch (mode) {
+      case BrushMode.heal:
+        c = AppColors.accent2.withValues(alpha: 0.45);
+      case BrushMode.paint:
+        c = Color(color).withValues(alpha: 0.8);
+      case BrushMode.restore:
+        c = AppColors.pink.withValues(alpha: 0.45);
+    }
+    final paint = Paint()
+      ..color = c
+      ..strokeWidth = radius * 2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (final p in pts.skip(1)) {
+      path.lineTo(p.dx, p.dy);
+    }
+    if (pts.length == 1) {
+      canvas.drawCircle(pts.first, radius, paint..style = PaintingStyle.fill);
+    } else {
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StrokePainter old) => true;
+}
+
+class _DraftPainter extends CustomPainter {
+  final Rect? rect;
+  final double scale;
+  _DraftPainter(this.rect, this.scale);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = rect;
+    if (r == null) return;
+    canvas.drawRect(r, Paint()..color = AppColors.accent.withValues(alpha: 0.18));
+    canvas.drawRect(
+        r,
+        Paint()
+          ..color = AppColors.accent
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2 / scale);
+  }
+
+  @override
+  bool shouldRepaint(_DraftPainter old) => true;
+}
