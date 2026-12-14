@@ -1,15 +1,20 @@
 // CI only: GitHub's shared runners are often rate-limited (HTTP 429) by
-// Maven Central. Google's official Maven Central mirror is tried first for
-// every build, including Flutter's own Gradle plugin build.
+// Maven Central. Google's official Maven Central mirror is used instead, for
+// every build including Flutter's own Gradle plugin build.
 def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
 
-def useMirror = { RepositoryHandler repos ->
+// Points existing Maven Central repositories at the mirror (no new repos).
+def redirect = { RepositoryHandler repos ->
     repos.withType(MavenArtifactRepository).configureEach { r ->
         def u = r.url.toString()
         if (u.contains('repo.maven.apache.org') || u.contains('repo1.maven.org')) {
             r.url = MIRROR
         }
     }
+}
+
+// Adds the mirror as the first repository (settings level only).
+def addFirst = { RepositoryHandler repos ->
     if (repos.findByName('googleMavenCentralMirror') == null) {
         def m = repos.maven {
             name = 'googleMavenCentralMirror'
@@ -21,11 +26,13 @@ def useMirror = { RepositoryHandler repos ->
 }
 
 beforeSettings { settings ->
-    useMirror(settings.pluginManagement.repositories)
-    useMirror(settings.buildscript.repositories)
+    redirect(settings.pluginManagement.repositories)
+    addFirst(settings.pluginManagement.repositories)
+    redirect(settings.buildscript.repositories)
+    redirect(settings.dependencyResolutionManagement.repositories)
 }
 
 allprojects { p ->
-    useMirror(p.buildscript.repositories)
-    useMirror(p.repositories)
+    redirect(p.buildscript.repositories)
+    redirect(p.repositories)
 }
