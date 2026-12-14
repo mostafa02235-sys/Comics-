@@ -32,6 +32,15 @@ beforeSettings { settings ->
     redirect(settings.dependencyResolutionManagement.repositories)
 }
 
+// A build that declares no plugin repositories normally uses the Gradle
+// Plugin Portal implicitly; keep that behaviour after adding the mirror.
+settingsEvaluated { settings ->
+    def repos = settings.pluginManagement.repositories
+    if (repos.size() == 1 && repos.findByName('googleMavenCentralMirror') != null) {
+        repos.gradlePluginPortal()
+    }
+}
+
 allprojects { p ->
     redirect(p.buildscript.repositories)
     redirect(p.repositories)
