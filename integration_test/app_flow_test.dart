@@ -183,16 +183,21 @@ void main() {
     expect(File(processor.originalPath(project, page)).lengthSync(), src.lengthSync(),
         reason: 'repairs never touch the original');
 
+    debugPrint('STEP quality-check');
     // Offline quality check scores every translated line.
     await processor.reviewTranslations(project, page);
+    debugPrint('STEP quality-check done');
     expect(speech.qaScore, isNotNull);
 
     // One-tap REMOVE TEXT on a fresh page: detects, removes, re-checks.
     final src2 = await makeTestPage('${tmp.path}/test_page_02.png');
+    debugPrint('STEP page2 drawn');
     await importer.importLocalFiles(project, ch, [src2]);
+    debugPrint('STEP page2 imported');
     final ec = EditorController(
         project: project, chapter: ch, processor: processor, memory: ctx.read(), pageIndex: 1);
     final rep = await ec.removeText('remove', ['detect', 'remove', 'check']);
+    debugPrint('STEP remove-text done');
     expect(rep, isNotNull);
     final page2 = ch.pages[1];
     expect(page2.regions, isNotEmpty);
@@ -203,6 +208,7 @@ void main() {
     expect(page2.cleanIndex, -1, reason: 'undo restores the original view');
     ec.dispose();
 
+    debugPrint('STEP persistence');
     // Persistence: reload from disk.
     await store.flushAll();
     final reloaded = await ProjectStore.open();
@@ -219,6 +225,7 @@ void main() {
       }
     }
 
+    debugPrint('STEP ui');
     await hold(2400); // library
     await tester.tap(find.text('Integration Test').first);
     await hold(2400); // project
