@@ -61,18 +61,12 @@ class ImportService {
   ImportService(this.store);
 
   /// Opens the system picker for images, ZIP/CBZ archives or PDFs.
-  Future<List<PlatformFile>> pick() async {
-    return FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'zip', 'cbz', 'pdf'],
-    );
-  }
+  /// Unsupported files are skipped (and reported) after picking, because
+  /// Android has no MIME type for some comic formats such as CBZ.
+  Future<List<PlatformFile>> pick() => FilePicker.pickFiles(type: FileType.any);
 
   Future<List<PlatformFile>> pickSingleImage() async {
-    final f = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp'],
-    );
+    final f = await FilePicker.pickFile(type: FileType.image);
     return f == null ? [] : [f];
   }
 
@@ -110,18 +104,14 @@ class ImportService {
       i++;
       onProgress?.call(i, sorted.length, f.name);
       final ext = _ext(f.name);
+      if (!imageExtensions.contains(ext) && !const {'zip', 'cbz', 'pdf'}.contains(ext)) {
+        skipped.add(f.name);
+        continue;
+      }
       File? staged;
       try {
         staged = await _stage(f);
-        if (imageExtensions.contains(ext)) {
-          pages.add(await _addImageFile(p, staged, ext));
-        } else if (ext == 'zip' || ext == 'cbz') {
-          pages.addAll(await _importZip(p, staged, skipped, onProgress));
-        } else if (ext == 'pdf') {
-          pages.addAll(await _importPdf(p, staged, onProgress));
-        } else {
-          skipped.add(f.name);
-        }
+        pages.addAll(await _importStaged(p, staged, f.name, skipped, onProgress));
       } catch (e) {
         skipped.add('${f.name} ($e)');
       } finally {
@@ -134,6 +124,35 @@ class ImportService {
     store.touch(p);
     await store.saveNow(p);
     return ImportResult(pages.length, skipped);
+  }
+
+  /// Imports files that are already on the device (used by tests and by
+  /// future share-intent support). Source files are copied, not moved.
+  Future<ImportResult> importLocalFiles(Project p, Chapter ch, List<File> files) async {
+    final skipped = <String>[];
+    final pages = <ComicPage>[];
+    final sorted = [...files]..sort((a, b) => naturalCompare(a.path, b.path));
+    for (final f in sorted) {
+      try {
+        pages.addAll(await _importStaged(p, f, f.path.split('/').last, skipped, null));
+      } catch (e) {
+        skipped.add('${f.path} ($e)');
+      }
+    }
+    ch.pages.addAll(pages);
+    store.touch(p);
+    await store.saveNow(p);
+    return ImportResult(pages.length, skipped);
+  }
+
+  Future<List<ComicPage>> _importStaged(Project p, File staged, String name,
+      List<String> skipped, ImportProgress? onProgress) async {
+    final ext = _ext(name);
+    if (imageExtensions.contains(ext)) return [await _addImageFile(p, staged, ext)];
+    if (ext == 'zip' || ext == 'cbz') return _importZip(p, staged, skipped, onProgress);
+    if (ext == 'pdf') return _importPdf(p, staged, onProgress);
+    skipped.add(name);
+    return [];
   }
 
   Future<List<ComicPage>> _importZip(Project p, File zip, List<String> skipped,

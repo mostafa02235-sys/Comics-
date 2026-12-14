@@ -126,40 +126,56 @@ class ExportService {
       {required String baseName, ExportProgress? onProgress}) async {
     final dir = await _tmpDir();
     try {
-      final jpgPages = o.format == ExportFormat.jpg ||
-          (o.format == ExportFormat.zip && o.zipAsJpg) ||
-          o.format == ExportFormat.pdf;
-      final ext = jpgPages ? 'jpg' : 'png';
-      final files = <File>[];
-      final digits = math.max(3, pages.length.toString().length);
-      for (int i = 0; i < pages.length; i++) {
-        onProgress?.call(i, pages.length);
-        final name = '${(i + 1).toString().padLeft(digits, '0')}.$ext';
-        files.add(await renderPage(p, pages[i], '${dir.path}/$name',
-            jpg: jpgPages, quality: o.jpgQuality, scale: o.scale));
-      }
-      onProgress?.call(pages.length, pages.length);
-      final name = safeName(baseName);
-      switch (o.format) {
-        case ExportFormat.png:
-        case ExportFormat.jpg:
-          if (files.length == 1) {
-            return await _save(files.first, '$name.$ext',
-                o.format == ExportFormat.png ? 'image/png' : 'image/jpeg');
-          }
-          final zip = await _zip(files, '${dir.path}/$name.zip');
-          return await _save(zip, '$name.zip', 'application/zip');
-        case ExportFormat.zip:
-          final zip = await _zip(files, '${dir.path}/$name.zip');
-          return await _save(zip, '$name.zip', 'application/zip');
-        case ExportFormat.pdf:
-          final pdf = await _pdf(files, pages, o.scale, '${dir.path}/$name.pdf');
-          return await _save(pdf, '$name.pdf', 'application/pdf');
-      }
+      final f = await buildExport(p, pages, o,
+          baseName: baseName, workDir: dir, onProgress: onProgress);
+      final name = f.path.split('/').last;
+      final mime = name.endsWith('.pdf')
+          ? 'application/pdf'
+          : name.endsWith('.zip')
+              ? 'application/zip'
+              : name.endsWith('.png')
+                  ? 'image/png'
+                  : 'image/jpeg';
+      return await _save(f, name, mime);
     } finally {
       try {
         await dir.delete(recursive: true);
       } catch (_) {}
+    }
+  }
+
+  /// Renders the pages and packs them into the requested format inside
+  /// [workDir]; returns the final file (PNG/JPG for one page, ZIP or PDF).
+  Future<File> buildExport(Project p, List<ComicPage> pages, ExportOptions o,
+      {required String baseName,
+      required Directory workDir,
+      ExportProgress? onProgress}) async {
+    final jpgPages = o.format == ExportFormat.jpg ||
+        (o.format == ExportFormat.zip && o.zipAsJpg) ||
+        o.format == ExportFormat.pdf;
+    final ext = jpgPages ? 'jpg' : 'png';
+    final pagesDir = await Directory('${workDir.path}/pages').create(recursive: true);
+    final files = <File>[];
+    final digits = math.max(3, pages.length.toString().length);
+    for (int i = 0; i < pages.length; i++) {
+      onProgress?.call(i, pages.length);
+      final name = '${(i + 1).toString().padLeft(digits, '0')}.$ext';
+      files.add(await renderPage(p, pages[i], '${pagesDir.path}/$name',
+          jpg: jpgPages, quality: o.jpgQuality, scale: o.scale));
+    }
+    onProgress?.call(pages.length, pages.length);
+    final name = safeName(baseName);
+    switch (o.format) {
+      case ExportFormat.png:
+      case ExportFormat.jpg:
+        if (files.length == 1) {
+          return files.first.rename('${workDir.path}/$name.$ext');
+        }
+        return _zip(files, '${workDir.path}/$name.zip');
+      case ExportFormat.zip:
+        return _zip(files, '${workDir.path}/$name.zip');
+      case ExportFormat.pdf:
+        return _pdf(files, pages, o.scale, '${workDir.path}/$name.pdf');
     }
   }
 

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Runs on an Android emulator in CI:
+#  1. the end-to-end integration test (debug build, real ML Kit on device)
+#  2. installs the RELEASE COMICS-STUDIO.apk and checks that it launches.
+set -euo pipefail
+
+adb wait-for-device
+echo "== Device: $(adb shell getprop ro.product.model) / Android $(adb shell getprop ro.build.version.release) / ABIs $(adb shell getprop ro.product.cpu.abilist)"
+
+echo "== 1. Integration test"
+flutter test integration_test/app_flow_test.dart -d emulator-5554 --reporter expanded
+
+echo "== 2. Release APK install + launch"
+adb uninstall com.comics.studio >/dev/null 2>&1 || true
+adb install -r COMICS-STUDIO.apk
+adb logcat -c
+adb shell monkey -p com.comics.studio -c android.intent.category.LAUNCHER 1
+sleep 30
+PID=$(adb shell pidof com.comics.studio || true)
+adb logcat -d -s flutter AndroidRuntime ActivityManager:I | grep -iE "comics|flutter|FATAL" | tail -40 || true
+if adb logcat -d | grep -q "FATAL EXCEPTION"; then
+  echo "::error::The release APK crashed on launch"
+  exit 1
+fi
+if [ -z "$PID" ]; then
+  echo "::error::The release APK is not running after launch"
+  exit 1
+fi
+adb shell dumpsys activity activities | grep -m2 -E "ResumedActivity" || true
+echo "Release APK installed and running (pid $PID)"
