@@ -1,0 +1,37 @@
+name: bootstrap-toolchain
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bootstrap.yml']
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter --version
+      - name: Create template and resolve packages
+        run: |
+          flutter create --org com.comics --project-name comics_studio --platforms android app_template
+          cd app_template
+          flutter pub add provider path_provider file_picker archive image pdf printing google_mlkit_text_recognition google_mlkit_translation flutter_secure_storage http
+          flutter pub add flutter_localizations --sdk=flutter
+          cat pubspec.yaml
+          grep -A3 -E '^  (provider|path_provider|file_picker|archive|image|pdf|printing|google_mlkit_text_recognition|google_mlkit_translation|google_mlkit_commons|flutter_secure_storage|http):' pubspec.lock
+          flutter analyze || true
+      - name: Pack
+        run: |
+          echo "FLUTTER_ROOT=$FLUTTER_ROOT PUB_CACHE=$PUB_CACHE"
+          tar czf template.tgz app_template
+          tar czf sdk.tgz -C "$(dirname "$FLUTTER_ROOT")" "$(basename "$FLUTTER_ROOT")"
+          PC="${PUB_CACHE:-$HOME/.pub-cache}"
+          tar czf pubcache.tgz -C "$PC" hosted
+          ls -la *.tgz
+      - uses: actions/upload-artifact@v4
+        with: { name: template, path: template.tgz }
+      - uses: actions/upload-artifact@v4
+        with: { name: sdk, path: sdk.tgz, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: pubcache, path: pubcache.tgz, compression-level: 0 }
