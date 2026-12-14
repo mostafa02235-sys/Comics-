@@ -205,6 +205,80 @@ void dilateMask(InkMask mask, int radius) {
   }
 }
 
+/// What the background around a text box looks like: one colour (balloons)
+/// or the main colours of a pattern / drawing (screentones, scenery). A
+/// pixel is lettering when it is far from every background colour.
+class BgModel {
+  final List<(int, int, int)> colors;
+  final bool flat;
+  const BgModel(this.colors, this.flat);
+
+  int dist2(Uint8List px, int i) {
+    int best = 1 << 30;
+    for (final (r, g, b) in colors) {
+      final d = colorDist2(px, i, r, g, b);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+}
+
+BgModel backgroundModel(Raster ras, Rect ringArea, Rect text) {
+  final (r, g, b, spread) = ringStats(ras, ringArea, text);
+  if (spread < 14) return BgModel([(r, g, b)], true);
+  // Frequent colours of the surroundings (quantised histogram).
+  final counts = <int, List<int>>{};
+  int total = 0;
+  final x0 = ringArea.left.floor().clamp(0, ras.width - 1), x1 = ringArea.right.ceil().clamp(0, ras.width);
+  final y0 = ringArea.top.floor().clamp(0, ras.height - 1), y1 = ringArea.bottom.ceil().clamp(0, ras.height);
+  for (int y = y0; y < y1; y++) {
+    for (int x = x0; x < x1; x++) {
+      if (x >= text.left && x < text.right && y >= text.top && y < text.bottom) continue;
+      final i = (y * ras.width + x) * 4;
+      final k = (ras.px[i] >> 5) << 6 | (ras.px[i + 1] >> 5) << 3 | (ras.px[i + 2] >> 5);
+      final c = counts.putIfAbsent(k, () => [0, 0, 0, 0]);
+      c[0]++;
+      c[1] += ras.px[i];
+      c[2] += ras.px[i + 1];
+      c[3] += ras.px[i + 2];
+      total++;
+    }
+  }
+  // Ink colour: the most common colour inside the box that is far from the
+  // surroundings' median — never treated as background.
+  final inkCounts = <int, List<int>>{};
+  for (int y = text.top.floor().clamp(0, ras.height - 1); y < text.bottom.ceil().clamp(0, ras.height); y++) {
+    for (int x = text.left.floor().clamp(0, ras.width - 1); x < text.right.ceil().clamp(0, ras.width); x++) {
+      final i = (y * ras.width + x) * 4;
+      if (colorDist2(ras.px, i, r, g, b) < 70 * 70) continue;
+      final k = (ras.px[i] >> 5) << 6 | (ras.px[i + 1] >> 5) << 3 | (ras.px[i + 2] >> 5);
+      final c = inkCounts.putIfAbsent(k, () => [0, 0, 0, 0]);
+      c[0]++;
+      c[1] += ras.px[i];
+      c[2] += ras.px[i + 1];
+      c[3] += ras.px[i + 2];
+    }
+  }
+  (int, int, int)? ink;
+  if (inkCounts.isNotEmpty) {
+    final top = inkCounts.values.reduce((a, b) => a[0] >= b[0] ? a : b);
+    ink = (top[1] ~/ top[0], top[2] ~/ top[0], top[3] ~/ top[0]);
+  }
+  final colors = <(int, int, int)>[];
+  final sorted = counts.values.toList()..sort((a, b) => b[0].compareTo(a[0]));
+  for (final c in sorted) {
+    if (c[0] < total * 0.03 || colors.length >= 8) break;
+    final col = (c[1] ~/ c[0], c[2] ~/ c[0], c[3] ~/ c[0]);
+    if (ink != null) {
+      final dr = col.$1 - ink.$1, dg = col.$2 - ink.$2, db = col.$3 - ink.$3;
+      if (dr * dr + dg * dg + db * db < 60 * 60) continue;
+    }
+    colors.add(col);
+  }
+  if (colors.isEmpty) colors.add((r, g, b));
+  return BgModel(colors, false);
+}
+
 /// Removes the lettering of one region from [ras] in place.
 /// Returns true when diffusion inpainting was needed (non-flat background).
 ///
@@ -218,8 +292,8 @@ bool cleanRegion(Raster ras, CleanTarget t, {int extraDilate = 0, RestoreStats? 
   final pad = math.max(4.0, text.shortestSide * 0.12);
   var ringArea = text.inflate(pad);
   if (t.inBubble) ringArea = ringArea.intersect(t.bubbleRect.deflate(1));
-  final (br, bg, bb, spread) = ringStats(ras, ringArea, text);
-  final flat = spread < 14;
+  final model = backgroundModel(ras, ringArea, text);
+  final flat = model.flat;
 
   final x0 = text.left.floor(), y0 = text.top.floor();
   final x1 = text.right.ceil().clamp(0, ras.width - 1);
@@ -230,7 +304,7 @@ bool cleanRegion(Raster ras, CleanTarget t, {int extraDilate = 0, RestoreStats? 
   for (int y = y0; y <= y1; y++) {
     for (int x = x0; x <= x1; x++) {
       final i = (y * ras.width + x) * 4;
-      if (colorDist2(ras.px, i, br, bg, bb) > thr) {
+      if (model.dist2(ras.px, i) > thr) {
         mask.m[(y - y0) * mask.w + (x - x0)] = 1;
       }
     }

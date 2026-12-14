@@ -68,8 +68,11 @@ Rect _clampRect(Rect r, Raster ras) =>
 InkMask? remnantMask(Raster cur, Raster orig, Rect textRect, Rect bubble, bool inBubble) {
   final text = _clampRect(textRect, orig);
   if (text.width < 3 || text.height < 3) return null;
-  final (br, bg, bb, flat) = _background(orig, text, bubble, inBubble);
-  final thr = flat ? 55 * 55 : 70 * 70;
+  final pad = math.max(4.0, text.shortestSide * 0.12);
+  var ringArea = text.inflate(pad);
+  if (inBubble) ringArea = ringArea.intersect(bubble.deflate(1));
+  final model = backgroundModel(orig, ringArea, text);
+  final thr = model.flat ? 55 * 55 : 70 * 70;
   final x0 = text.left.floor(), y0 = text.top.floor();
   final x1 = text.right.ceil().clamp(0, orig.width - 1);
   final y1 = text.bottom.ceil().clamp(0, orig.height - 1);
@@ -78,7 +81,7 @@ InkMask? remnantMask(Raster cur, Raster orig, Rect textRect, Rect bubble, bool i
   for (int y = y0; y <= y1; y++) {
     for (int x = x0; x <= x1; x++) {
       final i = (y * orig.width + x) * 4;
-      final ink = colorDist2(orig.px, i, br, bg, bb) > thr;
+      final ink = model.dist2(orig.px, i) > thr;
       if (!ink) continue;
       final unchanged = colorDist2(cur.px, i, orig.px[i], orig.px[i + 1], orig.px[i + 2]) < 18 * 18;
       if (unchanged) {
