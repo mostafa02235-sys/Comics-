@@ -60,13 +60,6 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
-            // Only ARM code: phones are ARM. Without this filter ML Kit's
-            // x86_64 libraries would make x86 devices pick an ABI for which
-            // the Flutter engine is not packaged.
-            ndk {
-                abiFilters.clear()
-                abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
-            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -74,6 +67,15 @@ android {
                 "proguard-rules.pro",
             )
         }
+    }
+}
+
+// Release APK contains ARM code only (phones are ARM). ML Kit ships x86/x86_64
+// libraries too; if they were packaged, x86 devices would choose an ABI for
+// which the Flutter engine is missing and the app could not start.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll(listOf("lib/x86/**", "lib/x86_64/**"))
     }
 }
 
