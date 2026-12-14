@@ -37,7 +37,12 @@ also attached to each workflow run as the artifact **COMICS-STUDIO-apk**.
 | **Editor** | Pinch-zoom / pan, 5 modes (Detect · Translate · Clean · Letter · Compare), select, move & resize text, undo / redo for every action, hold-to-see-original, before/after split slider, page-to-page navigation. |
 | **Batch** | Runs Detect → Translate → Clean → Insert Arabic for a whole chapter with progress, **pause / resume / stop**, per-page error reporting (a failing page does not stop the chapter), and an option to only fill in missing steps so manual edits are kept. |
 | **Export** | PNG (lossless), JPG (quality 50–100), one PDF, or a ZIP of numbered pages. Full original resolution or 75 % / 50 %. Page order preserved. Saved through Android's "Save as" dialog. Rendering uses exactly the same lettering code as the editor; large pages are composited in tiles to stay within GPU/memory limits. |
-| **Interface** | AMOLED black, frosted "liquid glass" panels, smooth transitions, Arabic & English UI with full RTL. |
+| **AI translation (v2)** | Context-aware pipeline for the AI translator: **(1)** scene analysis — who speaks to whom, tone, intention, what happened on previous pages; **(2)** translation with the project memory (character names/personalities, terms, story so far, previous dialogue and the Arabic chosen for it) and balloon-size hints; **(3)** self-review — a second pass checks every line for accuracy, naturalness, tone, clarity, gender agreement and fit, fixes it and gives it a 0–10 score with notes. Styles: **Natural**, **Casual** (Levantine / Egyptian / Gulf) or **Standard** Arabic. |
+| **Project memory** | Every project keeps `memory.json` next to its pages: characters (English → Arabic name, personality, relationships), terms, a rolling story summary and every translated line. The AI fills it automatically; entries you edit are locked. Approved lines are reused across the whole project. |
+| **REMOVE TEXT** | One tap in the editor's Clean tab: detects the English text if needed, removes it (all areas or only the selected one), rebuilds the background, re-checks every cleaned area against the original and removes leftovers. Balloon borders and artwork reaching into the text box are kept (glyph-size and shape analysis). Undo, "restore area" and "original" are always available. |
+| **AI Comic Cleanup** | Finds text remnants, stray marks inside balloons, damaged balloon borders, blotchy reconstruction and artwork changed by editing, and repairs them. **Auto** repairs everything and shows a report; **Review** shows each problem with before/after crops so every repair can be approved or rejected. |
+| **AI Inspect / Auto Fix / Quality Check** | Full-page report of problems found / fixed / needing attention: missing or untranslated text, pre-shaped Arabic that breaks letter joining, Latin punctuation, weak translations, overflowing / off-centre / too-small / overlapping lettering, text outside its balloon, inconsistent fonts, plus all cleaning checks. Fixes can be applied with one tap and are re-checked. |
+| **Interface** | AMOLED black with animated aurora glow, liquid-glass panels, gradient actions, a categorised editor dock (Detect · Translate · Clean · Letter · AI Tools · Export), Arabic & English UI with full RTL. |
 
 ### Works offline vs. needs internet
 
@@ -51,15 +56,21 @@ also attached to each workflow run as the artifact **COMICS-STUDIO-apk**.
 
 ```
 lib/
+  ai/
+    llm_client.dart     OpenAI-compatible + Anthropic clients (retries, timeouts, errors)
+    project_memory.dart per-project characters, terms, story and line memory
+    translation_qa.dart offline quality rules, Arabic normalisation, balloon capacity
   engine/
+    inspector.dart     remnant / stray-mark / damage / unevenness detection + repairs
     raster.dart        RGBA buffer, decode/encode, compositing (runs in isolates)
     detector.dart      line grouping, balloon flood-fill, classification, reading order
     cleaner.dart       text mask, flat fill, diffusion inpainting, brushes
     lettering.dart     Arabic shaping/fitting/painting shared by editor and export
   services/
     ocr_service.dart          OcrEngine interface + ML Kit implementation (tiling)
-    translation_service.dart  TranslationProvider interface, ML Kit + OpenAI-compatible
-                              providers, glossary, translation memory, post-processing
+    translation_service.dart  TranslationProvider interface, ML Kit provider, AI provider
+                              (analysis → translation → review), glossary, global memory
+    page_doctor.dart          AI Inspect / Cleanup / Auto Fix: issues, repairs, re-check
     page_processor.dart       analyze / translate / clean / letter for one page
     batch_controller.dart     chapter pipeline with pause/resume and per-page errors
     export_service.dart       PNG / JPG / PDF / ZIP rendering
@@ -77,6 +88,7 @@ To add a provider, implement `TranslationProvider` (or `OcrEngine`) and return i
 In the app: **Settings → Translation engine → AI translator (online)**, pick a provider,
 paste your API key and tap **Test**.
 
+* **Anthropic Claude**: key from https://console.anthropic.com — preset uses the native Messages API.
 * **Google Gemini** (has a free tier): create a key at https://aistudio.google.com/apikey —
   base URL `https://generativelanguage.googleapis.com/v1beta/openai`, model `gemini-2.5-flash`.
 * **OpenAI**, **OpenRouter**, **Groq**: use the key from their dashboards.

@@ -213,11 +213,15 @@ void main() {
 
     // UI navigation: library → project → editor and every editor mode.
     store.touch(project);
-    await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text('Integration Test').first);
-    for (int i = 0; i < 8; i++) {
-      await tester.pump(const Duration(milliseconds: 250));
+    Future<void> hold([int ms = 1600]) async {
+      for (int i = 0; i < ms ~/ 200; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
     }
+
+    await hold(2400); // library
+    await tester.tap(find.text('Integration Test').first);
+    await hold(2400); // project
     final pageTile = find.textContaining(RegExp(r'^(Page|صفحة|الصفحة) 1$'));
     expect(pageTile, findsOneWidget);
     await tester.tap(pageTile);
@@ -228,9 +232,7 @@ void main() {
       final f = find.text(label);
       expect(f, findsWidgets, reason: 'dock tab $label');
       await tester.tap(f.last);
-      for (int i = 0; i < 6; i++) {
-        await tester.pump(const Duration(milliseconds: 200));
-      }
+      await hold(2000);
     }
     // AI Tools → AI Inspect opens the report sheet.
     await tester.tap(find.text('أدوات ذكية').last);
@@ -242,6 +244,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
     }
     expect(find.text('أخطاء'), findsWidgets, reason: 'inspection report is shown');
+    await hold(2400);
     await tester.tapAt(const Offset(20, 60));
     for (int i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 200));
