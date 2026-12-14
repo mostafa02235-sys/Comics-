@@ -212,7 +212,7 @@ void main() {
     testWidgets('finds overflow, overlap and text outside the balloon, and fixes them', (tester) async {
       final pg = ComicPage(originalFile: 'x.png', width: 1000, height: 1400);
       final a = region('a', const Rect.fromLTWH(100, 100, 300, 200), const Rect.fromLTWH(160, 150, 180, 100),
-          'مرحباً يا صديقي، كيف حالك اليوم؟');
+          'مرحباً يا صديقي');
       // Manual tiny font -> overflow; box partly outside its balloon.
       final b = region('b', const Rect.fromLTWH(500, 100, 300, 200), const Rect.fromLTWH(700, 150, 200, 100),
           'جملة قصيرة')

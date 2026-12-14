@@ -9,7 +9,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// A speech balloon (ellipse) with English text in the middle.
 TextRegion balloon(Rect bubble, String english, String arabic) {
-  final text = Rect.fromCenter(center: bubble.center, width: bubble.width * 0.6, height: bubble.height * 0.45);
+  // Tight box around the English lettering, as OCR returns it.
+  final h = bubble.height * 0.18;
+  final text = Rect.fromCenter(
+      center: bubble.center, width: math.min(bubble.width * 0.7, english.length * h * 0.7), height: h);
   return TextRegion(
     bubbleRect: bubble,
     textRect: text,
@@ -89,9 +92,9 @@ void main() {
 
   testWidgets('captions use their full rectangle', (t) async {
     final r = TextRegion(
-      bubbleRect: const Rect.fromLTWH(0, 0, 500, 120),
-      textRect: const Rect.fromLTWH(10, 10, 480, 100),
-      layoutRect: const Rect.fromLTWH(10, 10, 480, 100),
+      bubbleRect: const Rect.fromLTWH(0, 0, 500, 160),
+      textRect: const Rect.fromLTWH(10, 50, 480, 60),
+      layoutRect: const Rect.fromLTWH(10, 10, 480, 140),
       type: RegionType.caption,
       sourceText: 'MEANWHILE, IN THE CITY...',
       translation: 'في هذه الأثناء، في المدينة...',

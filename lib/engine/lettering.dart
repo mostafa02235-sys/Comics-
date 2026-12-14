@@ -354,7 +354,9 @@ LetterLayout _compute(TextRegion r, String text) {
   final areaH = area.bottom - area.top;
   final aspect = (areaW / math.max(1, areaH)).clamp(0.4, 6.0);
   final src = sourceFontPx(r);
-  final minReadable = math.max(8.0, src * 0.6);
+  // Readable minimum: 60 % of the original lettering, but never so large
+  // that three lines could not fit the balloon (guards bad size estimates).
+  final minReadable = math.max(8.0, math.min(src * 0.6, areaH * 0.3));
   final widths = <double>[];
 
   LetterLayout done(_Candidate c, double size, double spacing, bool fits) =>
