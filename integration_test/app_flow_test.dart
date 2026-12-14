@@ -91,7 +91,8 @@ void main() {
     for (int i = 0; i < 40 && find.byType(LibraryScreen).evaluate().isEmpty; i++) {
       await tester.pump(const Duration(milliseconds: 250));
     }
-    expect(find.text('COMICS STUDIO'), findsWidgets);
+    expect(find.text('مكتبتي'), findsWidgets);
+    expect(find.text('COMICS STUDIO'), findsNothing, reason: 'home header removed');
 
     final ctx = tester.element(find.byType(LibraryScreen));
     final store = ctx.read<ProjectStore>();
