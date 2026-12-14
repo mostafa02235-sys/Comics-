@@ -151,3 +151,25 @@ keyPassword=...
 * Batch processing runs while the app is open in the foreground.
 
 Fonts are licensed under the SIL Open Font License (`assets/fonts/OFL.txt`).
+
+## Image restoration (v4)
+
+Removed text is rebuilt per connected part of the lettering, chosen from its surroundings:
+
+| Surroundings | Method |
+|---|---|
+| Flat colour (white or coloured balloons) | exact balloon colour |
+| Smooth gradient (sky, lighting) | least-squares colour gradient |
+| Drawing / screentone / scenery | exemplar-based inpainting (Criminisi-style): real patches of the surrounding artwork are copied in, strongest edges first, so outlines and textures continue |
+
+Text detection uses a multi-colour background model (main colours of the surroundings + the ink colour), so screentones and patterns are not mistaken for text; large solid artwork reaching into a text box is protected.
+
+Every rebuilt part is checked for **colour shift, blur (lost texture) and broken outlines**; a failing part is rebuilt again with a larger context and the better result is kept. Parts that still fail are reported ("areas to check").
+
+**Optional online restoration — Stability AI "Erase"** (Settings → Image restoration → "+ AI service"): needs internet and an API key from https://platform.stability.ai (paid credits; key stored in Android secure storage, never in the APK). Only small crops around the areas that failed the on-device check are sent — never the whole page — and only the repaired pixels are blended back.
+
+**Non-destructive layers** (editor → Layers): original image (never modified), cleaned/restored versions (slide through the history), and the transparent Arabic text layer (no background, editable separately).
+
+**AI vision** (Settings → "Let the AI see the page"): with a vision-capable model (Gemini, GPT-4o, Claude…) a reduced copy of the page is sent with the text, so the translator sees speakers, expressions and the scene, and text that is part of the drawing (signs, logos) is left untranslated.
+
+**Learning from corrections**: when you edit an AI translation, the change is stored in the project memory and shown to the AI as an example of your preferences on later pages (prompt context — the model itself is not retrained). Translation styles can be saved and re-applied in Settings.

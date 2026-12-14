@@ -495,7 +495,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _feature(context, Icons.lock_rounded, AppColors.accent2, 'featPrivacy'),
           ]),
           Center(
-            child: Text('COMICS STUDIO 3.0.0',
+            child: Text('COMICS STUDIO 4.0.0',
                 style: TextStyle(color: AppColors.textDim.withValues(alpha: 0.6), fontSize: 12)),
           ),
         ],
