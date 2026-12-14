@@ -144,17 +144,17 @@ class ExportService {
         case ExportFormat.png:
         case ExportFormat.jpg:
           if (files.length == 1) {
-            return _save(files.first, '$name.$ext',
+            return await _save(files.first, '$name.$ext',
                 o.format == ExportFormat.png ? 'image/png' : 'image/jpeg');
           }
           final zip = await _zip(files, '${dir.path}/$name.zip');
-          return _save(zip, '$name.zip', 'application/zip');
+          return await _save(zip, '$name.zip', 'application/zip');
         case ExportFormat.zip:
           final zip = await _zip(files, '${dir.path}/$name.zip');
-          return _save(zip, '$name.zip', 'application/zip');
+          return await _save(zip, '$name.zip', 'application/zip');
         case ExportFormat.pdf:
           final pdf = await _pdf(files, pages, o.scale, '${dir.path}/$name.pdf');
-          return _save(pdf, '$name.pdf', 'application/pdf');
+          return await _save(pdf, '$name.pdf', 'application/pdf');
       }
     } finally {
       try {

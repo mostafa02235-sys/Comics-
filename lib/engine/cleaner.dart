@@ -75,7 +75,7 @@ int _dist2(Uint8List px, int i, int r, int g, int b) {
 
 /// Fills masked pixels by diffusing colour from the surrounding known pixels
 /// ("onion peel" inpainting). Good for flat colours and soft gradients.
-void inpaintMask(Raster ras, _Mask mask) {
+void _inpaintMask(Raster ras, _Mask mask) {
   final w = ras.width, h = ras.height;
   final unknown = Uint8List.fromList(mask.m);
   var remaining = <int>[];
@@ -217,7 +217,7 @@ bool cleanRegion(Raster ras, CleanTarget t) {
     }
     return false;
   }
-  inpaintMask(ras, mask);
+  _inpaintMask(ras, mask);
   return true;
 }
 
@@ -312,7 +312,7 @@ void applyStroke(Raster ras, Raster? original, BrushStroke s) {
   final mask = _strokeMask(ras, s);
   switch (s.mode) {
     case BrushMode.heal:
-      inpaintMask(ras, mask);
+      _inpaintMask(ras, mask);
     case BrushMode.paint:
       final a = (s.color >> 24) & 0xFF;
       final cr = (s.color >> 16) & 0xFF;

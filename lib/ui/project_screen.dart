@@ -301,11 +301,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
                     itemCount: ch.pages.length,
                     buildDefaultDragHandles: false,
-                    onReorder: busy
+                    onReorderItem: busy
                         ? (_, _) {}
                         : (from, to) {
                             setState(() {
-                              if (to > from) to--;
                               final pg = ch.pages.removeAt(from);
                               ch.pages.insert(to, pg);
                             });

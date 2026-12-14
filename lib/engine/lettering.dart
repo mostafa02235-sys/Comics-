@@ -1,4 +1,3 @@
-import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -70,7 +69,7 @@ TextPainter _painter(String text, LetterStyle s, double size, double width,
   return p;
 }
 
-final _fitCache = LinkedHashMap<String, double>();
+final _fitCache = <String, double>{};
 
 /// Largest font size (image pixels) such that [text] fits in [box] without
 /// breaking words. Uses binary search with Flutter's text shaper (HarfBuzz),

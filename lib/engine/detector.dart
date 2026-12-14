@@ -56,10 +56,10 @@ bool looksLikeSfx(String text) {
   return false;
 }
 
-class _Group {
+class LineGroup {
   final List<OcrLine> lines = [];
   Rect box;
-  _Group(OcrLine l) : box = l.box {
+  LineGroup(OcrLine l) : box = l.box {
     lines.add(l);
   }
   double get medianLineHeight {
@@ -69,7 +69,7 @@ class _Group {
 }
 
 /// Merges OCR lines into text blocks (one block per balloon in most cases).
-List<_Group> groupLines(List<OcrLine> input) {
+List<LineGroup> groupLines(List<OcrLine> input) {
   final lines = input.where((l) => l.text.trim().isNotEmpty).toList()
     ..sort((a, b) => a.box.top.compareTo(b.box.top));
   final n = lines.length;
@@ -106,12 +106,12 @@ List<_Group> groupLines(List<OcrLine> input) {
       }
     }
   }
-  final map = <int, _Group>{};
+  final map = <int, LineGroup>{};
   for (int i = 0; i < n; i++) {
     final r = find(i);
     final g = map[r];
     if (g == null) {
-      map[r] = _Group(lines[i]);
+      map[r] = LineGroup(lines[i]);
     } else {
       g.lines.add(lines[i]);
       g.box = g.box.expandToInclude(lines[i].box);
