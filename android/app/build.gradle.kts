@@ -60,6 +60,13 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
+            // Only ARM code: phones are ARM. Without this filter ML Kit's
+            // x86_64 libraries would make x86 devices pick an ABI for which
+            // the Flutter engine is not packaged.
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
