@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show Rect, Color;
+import 'dart:ui' show Rect, Color, Offset;
 
 /// Generates short unique ids without external packages.
 String newId() {
@@ -86,6 +86,21 @@ class LetterStyle {
 }
 
 /// A detected (or manually drawn) text region on a page.
+/// How the original text of a region is removed.
+/// auto       – choose the safest method (white fill for clean balloons,
+///              artwork restoration elsewhere, ask when unsure);
+/// restore    – reconstruct the artwork behind the text;
+/// whiteFill  – empty the balloon interior (outline, shape and tail kept);
+/// keep       – leave the original text untouched.
+enum CleanMethod { auto, restore, whiteFill, keep }
+
+/// Result of the last cleaning of a region.
+/// ok – cleaned and verified; offered – the result was not reliable, so the
+/// original was kept and alternatives are offered; needsBubble – the balloon
+/// outline could not be found, the user should tap / select it; kept – the
+/// user chose to keep the text; failed – the chosen method could not run.
+enum CleanStatus { none, ok, offered, needsBubble, kept, failed }
+
 class TextRegion {
   String id;
   RegionType type;
@@ -119,6 +134,15 @@ class TextRegion {
   /// Who says the line (from the AI scene analysis), may be empty.
   String speaker;
 
+  CleanMethod cleanMethod;
+  CleanStatus cleanStatus;
+
+  /// Confidence (0–1) of the last cleaning result.
+  double? cleanConfidence;
+
+  /// Point inside the balloon chosen by the user (image coordinates).
+  Offset? bubbleSeed;
+
   /// Translation quality 0–10 from the review / quality check (null = not checked).
   int? qaScore;
 
@@ -140,6 +164,10 @@ class TextRegion {
     this.fillColor,
     LetterStyle? style,
     this.speaker = '',
+    this.cleanMethod = CleanMethod.auto,
+    this.cleanStatus = CleanStatus.none,
+    this.cleanConfidence,
+    this.bubbleSeed,
     this.qaScore,
     List<String>? qaNotes,
   })  : id = id ?? newId(),
@@ -165,6 +193,10 @@ class TextRegion {
         'fill': fillColor,
         'style': style.toJson(),
         if (speaker.isNotEmpty) 'spk': speaker,
+        if (cleanMethod != CleanMethod.auto) 'cm': cleanMethod.name,
+        if (cleanStatus != CleanStatus.none) 'cs': cleanStatus.name,
+        if (cleanConfidence != null) 'cc': cleanConfidence,
+        if (bubbleSeed != null) 'seed': [bubbleSeed!.dx, bubbleSeed!.dy],
         if (qaScore != null) 'qa': qaScore,
         if (qaNotes.isNotEmpty) 'qaN': qaNotes,
       };
@@ -187,6 +219,12 @@ class TextRegion {
             ? LetterStyle.fromJson((j['style'] as Map).cast<String, dynamic>())
             : null,
         speaker: j['spk'] as String? ?? '',
+        cleanMethod: CleanMethod.values.firstWhere((e) => e.name == j['cm'], orElse: () => CleanMethod.auto),
+        cleanStatus: CleanStatus.values.firstWhere((e) => e.name == j['cs'], orElse: () => CleanStatus.none),
+        cleanConfidence: (j['cc'] as num?)?.toDouble(),
+        bubbleSeed: j['seed'] is List && (j['seed'] as List).length == 2
+            ? Offset(((j['seed'] as List)[0] as num).toDouble(), ((j['seed'] as List)[1] as num).toDouble())
+            : null,
         qaScore: j['qa'] as int?,
         qaNotes: (j['qaN'] as List?)?.map((e) => e.toString()).toList(),
       );

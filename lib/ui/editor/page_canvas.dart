@@ -8,6 +8,7 @@ import '../../engine/lettering.dart';
 import '../../l10n.dart';
 import '../../models/models.dart';
 import '../../services/page_doctor.dart';
+import '../dialogs.dart';
 import '../theme.dart';
 import 'editor_controller.dart';
 
@@ -108,7 +109,8 @@ class _PageCanvasState extends State<PageCanvas> {
       final selected = c.selected;
       final interactiveSelection = selected != null &&
           (c.mode == EditorMode.detect || c.mode == EditorMode.letter);
-      final brushActive = c.mode == EditorMode.clean && (c.drawEnabled || c.eyedropper);
+      final brushActive =
+          c.mode == EditorMode.clean && (c.drawEnabled || c.eyedropper || c.pickingBubble);
       final drawingRegion = c.mode == EditorMode.detect && c.addingRegion;
       final lockPan = brushActive || drawingRegion;
 
@@ -175,6 +177,21 @@ class _PageCanvasState extends State<PageCanvas> {
                       fit: BoxFit.fill, cacheWidth: cacheW, gaplessPlayback: true),
                 ),
               ),
+            if (c.showMask && !c.showOriginal && c.maskPath != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColorFiltered(
+                    colorFilter: const ColorFilter.matrix(<double>[
+                      0, 0, 0, 0, 240, //
+                      0, 0, 0, 0, 40, //
+                      0, 0, 0, 0, 60, //
+                      0.55, 0, 0, 0, 0,
+                    ]),
+                    child: Image.file(File(c.maskPath!),
+                        key: ValueKey(c.maskPath), fit: BoxFit.fill, cacheWidth: cacheW, gaplessPlayback: true),
+                  ),
+                ),
+              ),
             if (!c.showOriginal) ..._regionOverlays(c, interactiveSelection),
             if (!c.showOriginal &&
                 c.showLettering &&
@@ -211,7 +228,7 @@ class _PageCanvasState extends State<PageCanvas> {
       final r = c.page.regions[i];
       final rect = layoutMode ? r.layoutRect : (cleanMode ? r.textRect : r.bubbleRect);
       final sel = r.id == c.selectedId;
-      final color = regionColor(r.type);
+      final color = cleanMode ? cleanStatusColor(r) : regionColor(r.type);
       final stroke = (sel ? 2.5 : 1.5) / _scale;
       if (cleanMode && !r.clean) continue;
       if (layoutMode && (!r.translate)) continue;
@@ -219,7 +236,7 @@ class _PageCanvasState extends State<PageCanvas> {
         rect: rect,
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
-          onTap: cleanMode ? null : () => c.select(r.id),
+          onTap: () => c.select(r.id),
           onPanStart: sel && interactive ? (_) => c.checkpoint() : null,
           onPanUpdate: sel && interactive
               ? (d) => c.moveRegion(r, d.delta, layoutOnly: layoutMode)
@@ -234,7 +251,10 @@ class _PageCanvasState extends State<PageCanvas> {
               border: layoutMode && !sel
                   ? null
                   : Border.all(
-                      color: color.withValues(alpha: cleanMode ? 0.35 : (sel ? (layoutMode ? 0.8 : 1) : 0.75)),
+                      color: color.withValues(
+                          alpha: cleanMode
+                              ? (sel || r.cleanStatus != CleanStatus.none ? 0.9 : 0.35)
+                              : (sel ? (layoutMode ? 0.8 : 1) : 0.75)),
                       width: layoutMode ? 1.2 / _scale : stroke),
               borderRadius: BorderRadius.circular(
                   r.type == RegionType.speech && !layoutMode ? rect.shortestSide * 0.2 : 2 / _scale),
@@ -315,8 +335,15 @@ class _PageCanvasState extends State<PageCanvas> {
     return Positioned.fill(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapUp: c.eyedropper ? (d) => c.guard(() => c.pickColorAt(d.localPosition)) : null,
-        onPanStart: c.eyedropper
+        onTapUp: c.pickingBubble
+            ? (d) => c.guard(() async {
+                  final ok = await c.pickBubbleAt(context.tr('whiteFilling'), d.localPosition);
+                  if (!ok && context.mounted) showMessage(context, context.tr('noBubbleHere'), error: true);
+                })
+            : c.eyedropper
+                ? (d) => c.guard(() => c.pickColorAt(d.localPosition))
+                : null,
+        onPanStart: c.eyedropper || c.pickingBubble
             ? null
             : (d) {
                 c.currentStroke
@@ -324,7 +351,7 @@ class _PageCanvasState extends State<PageCanvas> {
                   ..add(d.localPosition);
                 c.refresh();
               },
-        onPanUpdate: c.eyedropper
+        onPanUpdate: c.eyedropper || c.pickingBubble
             ? null
             : (d) {
                 final p = d.localPosition;
@@ -334,7 +361,7 @@ class _PageCanvasState extends State<PageCanvas> {
                   c.refresh();
                 }
               },
-        onPanEnd: c.eyedropper ? null : (_) => c.guard(() => c.commitStroke(context.tr('applyingBrush'))),
+        onPanEnd: c.eyedropper || c.pickingBubble ? null : (_) => c.guard(() => c.commitStroke(context.tr('applyingBrush'))),
         child: CustomPaint(
           painter: _StrokePainter(
               List.of(c.currentStroke), c.effectiveBrush, c.brushMode, c.paintColor, c.revision),
@@ -528,3 +555,14 @@ class _FitPainter extends CustomPainter {
   @override
   bool shouldRepaint(_FitPainter old) => old.revision != revision || old.scale != scale;
 }
+
+
+/// Clean-mode colour of a region: green cleaned, amber needs a choice,
+/// red balloon must be selected, grey original kept.
+Color cleanStatusColor(TextRegion r) => switch (r.cleanStatus) {
+      CleanStatus.ok => const Color(0xFF34C77B),
+      CleanStatus.offered => const Color(0xFFF2B33D),
+      CleanStatus.needsBubble || CleanStatus.failed => const Color(0xFFE5484D),
+      CleanStatus.kept => const Color(0xFF9AA0A6),
+      CleanStatus.none => regionColor(r.type),
+    };

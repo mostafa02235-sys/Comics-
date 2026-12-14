@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../engine/cleaner.dart';
 import '../../engine/detector.dart';
+import '../../engine/smart_clean.dart';
 import '../../models/models.dart';
 import '../../services/page_doctor.dart';
 import '../../services/page_processor.dart';
@@ -63,6 +64,12 @@ class EditorController extends ChangeNotifier {
   int paintColor = 0xFFFFFFFF;
   bool drawEnabled = false;
   bool eyedropper = false;
+
+  /// Waiting for the user to tap inside the selected region's balloon.
+  bool pickingBubble = false;
+
+  /// Shows the text mask layer (pixels changed by the clean) in red.
+  bool showMask = false;
   final List<Offset> currentStroke = [];
 
   // Manual region creation
@@ -486,6 +493,54 @@ class EditorController extends ChangeNotifier {
           return rep.copyWith(repaired: rep.repaired + extra);
         });
       });
+
+  /// Cleans [r] again with [method] (from its original pixels) and remembers
+  /// the choice for that balloon. keep = restore the original text.
+  Future<CleanReport?> cleanWith(String label, TextRegion r, CleanMethod method) =>
+      _busy(label, () async {
+        checkpoint();
+        return _safe(() async {
+          r.cleanMethod = method;
+          if (method != CleanMethod.keep) r.clean = true;
+          final rep = await processor.cleanRegions(project, page, [r]);
+          changed();
+          return rep;
+        });
+      });
+
+  /// Before / after previews (original, AI restore, white fill) of [r].
+  Future<List<CleanAlternative>> alternatives(String label, TextRegion r) =>
+      _busy(label, () => processor.alternatives(project, page, r));
+
+  void startPickBubble() {
+    pickingBubble = true;
+    drawEnabled = false;
+    eyedropper = false;
+    notifyListeners();
+  }
+
+  void cancelPickBubble() {
+    pickingBubble = false;
+    notifyListeners();
+  }
+
+  /// The user tapped inside the balloon of the selected region: remember the
+  /// point and white-fill that balloon. Returns false when no closed balloon
+  /// was found there.
+  Future<bool> pickBubbleAt(String label, Offset p) async {
+    final r = selected;
+    pickingBubble = false;
+    notifyListeners();
+    if (r == null) return false;
+    final b = await processor.bubbleAtPoint(project, page, r, p);
+    if (b == null) return false;
+    r.bubbleSeed = p;
+    await cleanWith(label, r, CleanMethod.whiteFill);
+    return r.cleanStatus == CleanStatus.ok;
+  }
+
+  /// Text mask layer of the current version (removed pixels), if saved.
+  String? get maskPath => processor.maskPath(project, page);
 
   /// Brings back the original pixels of the selected area.
   Future<void> restoreSelected(String label) async {

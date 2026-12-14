@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show Rect;
+import 'dart:ui' show Offset, Rect;
 
 import '../ai/llm_client.dart' show AiException;
 import '../ai/project_memory.dart';
@@ -12,6 +12,7 @@ import '../engine/cleaner.dart';
 import '../engine/inspector.dart';
 import '../engine/raster.dart';
 import '../engine/restoration.dart';
+import '../engine/smart_clean.dart';
 import '../engine/lettering.dart' as lettering;
 import '../models/models.dart';
 import 'ocr_service.dart';
@@ -382,8 +383,29 @@ class PageProcessor {
     page.cleanIndex = page.cleanVersions.length - 1;
   }
 
-  static CleanTarget targetOf(TextRegion r) =>
-      CleanTarget(r.textRect, r.bubbleRect, r.fillColor != null);
+  static CleanTarget targetOf(TextRegion r, {CleanMethod? method}) =>
+      CleanTarget(r.textRect, r.bubbleRect, r.fillColor != null,
+          method: method ?? r.cleanMethod, seed: r.bubbleSeed, id: r.id);
+
+  /// Stores each region's cleaning outcome on the region.
+  static void applyResults(ComicPage page, CleanReport rep) {
+    for (final res in rep.regions) {
+      final r = page.regions.where((x) => x.id == res.id).firstOrNull;
+      if (r == null) continue;
+      r.cleanStatus = res.status;
+      r.cleanConfidence = res.confidence;
+    }
+  }
+
+  String _maskPathFor(Project p, String rel) => store.abs(p, rel.replaceFirst('.png', '_mask.png'));
+
+  /// Path of the text mask layer saved with the current version, if any.
+  String? maskPath(Project p, ComicPage page) {
+    final rel = page.currentCleanFile;
+    if (rel == null) return null;
+    final f = File(_maskPathFor(p, rel));
+    return f.existsSync() ? f.path : null;
+  }
 
   /// Sends areas that still failed the on-device quality check to the
   /// online restoration service (only small crops, never the whole page)
@@ -438,9 +460,11 @@ class PageProcessor {
     final out = store.abs(p, rel);
     final base = originalPath(p, page);
     await File(out).parent.create(recursive: true);
+    final mask = _maskPathFor(p, rel);
     var report = await Isolate.run(
-        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: base)));
+        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: base, maskPath: mask)));
     report = await _onlineRestore(p, page, out, report);
+    applyResults(page, report);
     _pushVersion(page, rel);
     if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
     store.touch(p);
@@ -449,20 +473,38 @@ class PageProcessor {
 
   /// Removes the text of [regions] only, on top of the current image (other
   /// edits are kept).
-  Future<CleanReport> cleanRegions(Project p, ComicPage page, List<TextRegion> regions) async {
-    final targets = regions.map(targetOf).toList();
+  Future<CleanReport> cleanRegions(Project p, ComicPage page, List<TextRegion> regions,
+      {CleanMethod? method}) async {
+    final targets = regions.map((r) => targetOf(r, method: method)).toList();
     final rel = _newVersionPath(page);
     final out = store.abs(p, rel);
     final base = displayPath(p, page);
     final orig = originalPath(p, page);
     await File(out).parent.create(recursive: true);
+    final mask = _maskPathFor(p, rel);
     var report = await Isolate.run(
-        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: orig)));
+        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: orig, maskPath: mask)));
     report = await _onlineRestore(p, page, out, report);
+    applyResults(page, report);
     _pushVersion(page, rel);
     if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
     store.touch(p);
     return report;
+  }
+
+  /// Before / after previews of the cleaning methods for one region.
+  Future<List<CleanAlternative>> alternatives(Project p, ComicPage page, TextRegion r) async {
+    final dir = await Directory('${store.projectDir(p.id).path}/tmp_alt/${r.id}_${DateTime.now().microsecondsSinceEpoch}')
+        .create(recursive: true);
+    final args = AltArgs(originalPath(p, page), displayPath(p, page), targetOf(r), dir.path);
+    return Isolate.run(() => runCleanAlternatives(args));
+  }
+
+  /// Balloon interior at the point the user tapped (null = none found).
+  Future<Rect?> bubbleAtPoint(Project p, ComicPage page, TextRegion r, Offset at) {
+    final path = originalPath(p, page);
+    final text = r.textRect;
+    return Isolate.run(() => bubbleAt(path, text, at));
   }
 
   /// Brings back the original pixels inside [rect] as a new version.

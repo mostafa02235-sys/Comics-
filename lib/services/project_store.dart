@@ -159,8 +159,14 @@ class ProjectStore extends ChangeNotifier {
       for (final pg in c.pages) {
         used.add(pg.originalFile);
         used.addAll(pg.cleanVersions);
+        // Text mask layer saved next to each version.
+        used.addAll(pg.cleanVersions.map((v) => v.replaceFirst('.png', '_mask.png')));
       }
     }
+    try {
+      final alt = Directory('${projectDir(p.id).path}/tmp_alt');
+      if (await alt.exists()) await alt.delete(recursive: true);
+    } catch (_) {}
     final pagesDir = Directory('${projectDir(p.id).path}/pages');
     if (!await pagesDir.exists()) return;
     await for (final e in pagesDir.list(recursive: true)) {

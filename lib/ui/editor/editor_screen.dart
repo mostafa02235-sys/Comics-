@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../engine/cleaner.dart';
 import '../../engine/lettering.dart';
+import '../../engine/smart_clean.dart';
 import '../../l10n.dart';
 import '../../models/models.dart';
 import '../../services/export_service.dart';
@@ -300,6 +303,20 @@ Future<void> showLayersSheet(BuildContext context, EditorController c) {
                   c.showOriginal = v;
                   c.refresh();
                 },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.gradient_rounded),
+                title: Text(context.tr('layerMask')),
+                subtitle: Text(c.maskPath == null ? context.tr('layerMaskNone') : context.tr('layerMaskHint'),
+                    style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+                value: c.showMask && c.maskPath != null,
+                onChanged: c.maskPath == null
+                    ? null
+                    : (v) {
+                        c.showMask = v;
+                        c.refresh();
+                      },
               ),
               const Divider(),
               ListTile(
@@ -875,6 +892,9 @@ class _CleanPanel extends StatelessWidget {
         if (rep.aiRestored > 0) msg += ' • ${context.tr('aiRestoredN').replaceAll('{n}', '${rep.aiRestored}')}';
         final left = rep.defects.length - rep.aiRestored;
         if (left > 0) msg += ' • ${context.tr('checkAreasN').replaceAll('{n}', '$left')}';
+        if (rep.whiteFilled > 0) msg += ' • ${context.tr('whiteFilledN').replaceAll('{n}', '${rep.whiteFilled}')}';
+        final unsure = rep.offered + rep.needsBubble;
+        if (unsure > 0) msg += '\n${context.tr('unsureN').replaceAll('{n}', '$unsure')}';
         if (rep.aiError != null) msg += '\n${context.tr('aiRestoreFailed')}: ${rep.aiError}';
         showMessage(context, msg, error: rep.aiError != null);
       });
@@ -907,6 +927,13 @@ class _CleanPanel extends StatelessWidget {
               ),
             ],
           ]),
+          if (sel != null && sel.clean) _BubbleClean(c: c, r: sel, run: run),
+          if (sel == null && c.page.regions.any((r) => r.cleanStatus == CleanStatus.offered || r.cleanStatus == CleanStatus.needsBubble))
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(context.tr('tapAmberHint'),
+                  style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+            ),
           const SizedBox(height: 8),
           Row(children: [
             Expanded(
@@ -1647,4 +1674,181 @@ class _ComparePanel extends StatelessWidget {
       ]),
     );
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// Per-balloon cleaning
+
+class _BubbleClean extends StatelessWidget {
+  final EditorController c;
+  final TextRegion r;
+  final _Runner run;
+  const _BubbleClean({required this.c, required this.r, required this.run});
+
+  String _statusText(BuildContext context) {
+    final conf = r.cleanConfidence == null ? '' : ' (${(r.cleanConfidence! * 100).round()}%)';
+    return switch (r.cleanStatus) {
+      CleanStatus.ok => context.tr('st_ok') + conf,
+      CleanStatus.offered => context.tr('st_offered'),
+      CleanStatus.needsBubble => context.tr('st_needsBubble'),
+      CleanStatus.kept => context.tr('st_kept'),
+      CleanStatus.failed => context.tr('st_failed'),
+      CleanStatus.none => context.tr('st_none'),
+    };
+  }
+
+  void _apply(BuildContext context, CleanMethod m) => run(() async {
+        final rep = await c.cleanWith(context.tr('cleaningBubble'), r, m);
+        if (!context.mounted || rep == null) return;
+        if (r.cleanStatus == CleanStatus.needsBubble) {
+          showMessage(context, context.tr('st_needsBubble'), error: true);
+        } else if (r.cleanStatus == CleanStatus.offered) {
+          showMessage(context, context.tr('st_offered'), error: true);
+        }
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final methods = [
+      (CleanMethod.auto, Icons.auto_awesome_rounded, 'm_auto'),
+      (CleanMethod.restore, Icons.auto_fix_high_rounded, 'm_restore'),
+      (CleanMethod.whiteFill, Icons.format_color_fill_rounded, 'm_white'),
+      (CleanMethod.keep, Icons.history_rounded, 'm_keep'),
+    ];
+    final color = cleanStatusColor(r);
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.surface2,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.6)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          Icon(Icons.circle, size: 10, color: color),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(_statusText(context),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final (m, icon, key) in methods)
+            ChoiceChip(
+              avatar: Icon(icon, size: 16),
+              label: Text(context.tr(key)),
+              selected: r.cleanMethod == m,
+              onSelected: c.busy != null ? null : (_) => _apply(context, m),
+            ),
+        ]),
+        const SizedBox(height: 6),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: c.busy != null ? null : () => showAlternativesSheet(context, c, r, run),
+              icon: const Icon(Icons.compare_rounded, size: 18),
+              label: Text(context.tr('compareOptions'), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: c.busy != null
+                  ? null
+                  : () {
+                      c.startPickBubble();
+                      showMessage(context, context.tr('tapInsideBubble'));
+                    },
+              icon: Icon(c.pickingBubble ? Icons.touch_app : Icons.touch_app_outlined, size: 18),
+              label: Text(context.tr('selectBubble'), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ]),
+      ]),
+    );
+  }
+}
+
+/// Before / after previews of the methods for one balloon; the user picks.
+Future<void> showAlternativesSheet(BuildContext context, EditorController c, TextRegion r, _Runner run) async {
+  List<CleanAlternative> alts = const [];
+  await run(() async {
+    alts = await c.alternatives(context.tr('preparingPreviews'), r);
+  });
+  if (!context.mounted || alts.isEmpty) return;
+  String name(CleanMethod m) => switch (m) {
+        CleanMethod.keep => context.tr('original'),
+        CleanMethod.restore => context.tr('m_restore'),
+        CleanMethod.whiteFill => context.tr('m_white'),
+        CleanMethod.auto => context.tr('m_auto'),
+      };
+  final chosen = await showModalBottomSheet<CleanMethod>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SectionHeader(context.tr('compareOptions'), icon: Icons.compare_rounded),
+          Text(context.tr('compareOptionsHint'), style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 260,
+            child: Row(children: [
+              for (final a in alts)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Column(children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: a.path.isEmpty ? null : () => Navigator.pop(ctx, a.method),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: AppColors.surface2,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                  color: a.status == CleanStatus.ok
+                                      ? const Color(0xFF34C77B)
+                                      : a.status == CleanStatus.kept
+                                          ? AppColors.textFaint
+                                          : const Color(0xFFF2B33D)),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            alignment: Alignment.center,
+                            child: a.path.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: Text(context.tr('st_needsBubble'),
+                                        textAlign: TextAlign.center, style: const TextStyle(fontSize: 11.5)),
+                                  )
+                                : Image.file(File(a.path), fit: BoxFit.contain),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(name(a.method), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                      if (a.method != CleanMethod.keep && a.path.isNotEmpty)
+                        Text(
+                            a.status == CleanStatus.ok
+                                ? '${(a.confidence * 100).round()}%'
+                                : context.tr('checkFailed'),
+                            style: TextStyle(color: AppColors.textDim, fontSize: 11)),
+                    ]),
+                  ),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  );
+  if (chosen == null || !context.mounted) return;
+  await run(() async {
+    await c.cleanWith(context.tr('cleaningBubble'), r, chosen);
+  });
 }

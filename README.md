@@ -173,3 +173,12 @@ Every rebuilt part is checked for **colour shift, blur (lost texture) and broken
 **AI vision** (Settings → "Let the AI see the page"): with a vision-capable model (Gemini, GPT-4o, Claude…) a reduced copy of the page is sent with the text, so the translator sees speakers, expressions and the scene, and text that is part of the drawing (signs, logos) is left untranslated.
 
 **Learning from corrections**: when you edit an AI translation, the change is stored in the project memory and shown to the AI as an example of your preferences on later pages (prompt context — the model itself is not retrained). Translation styles can be saved and re-applied in Settings.
+
+
+## v5 — Text removal rebuilt (per balloon)
+
+* **Balloon interior detection** (`lib/engine/bubble_fill.dart`): floods the light interior from the text and stops at the outline, so it follows the real shape (oval, round, rectangular, irregular, thought clouds, tails, joined balloons). Letters are the holes inside the interior that lie within the text box; drawings inside a balloon are kept. An open outline (the flood escapes) makes the balloon *unreliable*.
+* **Methods per region** (`lib/engine/smart_clean.dart`): **Smart auto** (clean even balloon → fill with its own colour; otherwise AI restore), **AI restore** (rebuild only the masked letters), **White fill** (`#FFFFFF` inside the interior only — outline, shape and tail untouched), **Keep original**.
+* **Verification after every region**: leftover lettering, failed restoration quality checks (blur / colour / broken outline), large erases over artwork, wrong flat fill on shaded balloons. Results under 60% confidence are **never applied**: the region goes back to the original and is marked amber (compare the options) or red (select the balloon).
+* **Non-destructive**: every region is cleaned from the original pixels; each version keeps a text-mask layer (`*_mask.png`); undo / redo, versions slider, restore original, before/after previews per balloon.
+* Editor: tap a box in the Clean tab → method chips, *Compare options* (original / AI restore / white fill side by side), *Select balloon* (tap inside it). Box colours: green cleaned, amber choose, red select balloon, grey kept.

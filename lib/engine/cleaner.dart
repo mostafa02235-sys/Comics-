@@ -3,16 +3,25 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Offset;
 
-import 'inspector.dart' show verifyAndRepair;
+import '../models/models.dart' show CleanMethod;
 import 'raster.dart';
 import 'restoration.dart';
+import 'smart_clean.dart';
 
 /// Region to clean, in original image pixels.
 class CleanTarget {
   final Rect textRect;
   final Rect bubbleRect;
   final bool inBubble;
-  const CleanTarget(this.textRect, this.bubbleRect, this.inBubble);
+
+  /// How to remove the text (see [CleanMethod]).
+  final CleanMethod method;
+
+  /// Point inside the balloon picked by the user.
+  final Offset? seed;
+  final String id;
+  const CleanTarget(this.textRect, this.bubbleRect, this.inBubble,
+      {this.method = CleanMethod.auto, this.seed, this.id = ''});
 }
 
 enum BrushMode { heal, paint, restore }
@@ -47,17 +56,25 @@ class CleanReport {
   final int aiRestored;
   final String? aiError;
 
+  /// Per-region outcome (method used, status, confidence).
+  final List<RegionResult> regions;
+
   const CleanReport(this.cleaned, this.inpainted,
       [this.repaired = 0,
       this.reconstructed = 0,
       this.retries = 0,
       this.defects = const [],
       this.aiRestored = 0,
-      this.aiError]);
+      this.aiError,
+      this.regions = const []]);
+
+  int get whiteFilled => regions.where((r) => r.accepted && r.used == CleanMethod.whiteFill).length;
+  int get offered => regions.where((r) => r.status.name == 'offered').length;
+  int get needsBubble => regions.where((r) => r.status.name == 'needsBubble').length;
 
   CleanReport copyWith({int? repaired, int? aiRestored, String? aiError}) => CleanReport(
       cleaned, inpainted, repaired ?? this.repaired, reconstructed, retries, defects,
-      aiRestored ?? this.aiRestored, aiError ?? this.aiError);
+      aiRestored ?? this.aiRestored, aiError ?? this.aiError, regions);
 }
 
 
@@ -539,28 +556,30 @@ class AutoCleanArgs {
   final String outPath;
   final List<CleanTarget> targets;
 
-  /// When set, every cleaned area is re-checked against this original and
-  /// leftover lettering is removed in a second pass.
+  /// The untouched original. Every region is cleaned from these pixels and
+  /// checked against them. Defaults to [basePath].
   final String? verifyAgainst;
-  const AutoCleanArgs(this.basePath, this.outPath, this.targets, {this.verifyAgainst});
+
+  /// When set, a mask of every changed pixel is written here (layer).
+  final String? maskPath;
+  const AutoCleanArgs(this.basePath, this.outPath, this.targets, {this.verifyAgainst, this.maskPath});
 }
 
+/// Cleans every target with its own method (see [cleanTargetSmart]) and
+/// writes the result to [AutoCleanArgs.outPath]. Regions whose result is not
+/// reliable are left untouched and reported (status offered / needsBubble).
 CleanReport runAutoClean(AutoCleanArgs a) {
   final ras = Raster.decodeFile(a.basePath);
-  final stats = RestoreStats();
-  int inpainted = 0;
-  for (final t in a.targets) {
-    if (cleanRegion(ras, t, stats: stats)) inpainted++;
-  }
-  int repaired = 0;
   final vp = a.verifyAgainst;
-  if (vp != null) {
-    final orig = vp == a.basePath ? null : Raster.decodeFile(vp);
-    repaired = verifyAndRepair(ras, orig ?? Raster.decodeFile(a.basePath), a.targets, stats: stats);
-  }
+  final orig = vp == null || vp == a.basePath ? ras.clone() : Raster.decodeFile(vp);
+  final stats = RestoreStats();
+  final results = smartClean(ras, orig, a.targets, stats);
   File(a.outPath).writeAsBytesSync(ras.encodePng());
-  return CleanReport(a.targets.length, inpainted, repaired, stats.texture, stats.retries,
-      List.of(stats.defects));
+  final mp = a.maskPath;
+  if (mp != null) File(mp).writeAsBytesSync(changeMask(ras, orig).encodePng());
+  final inpainted = results.where((r) => r.accepted && r.used == CleanMethod.restore).length;
+  return CleanReport(a.targets.length, inpainted, 0, stats.texture, stats.retries,
+      List.of(stats.defects), 0, null, results);
 }
 
 class StrokeArgs {
