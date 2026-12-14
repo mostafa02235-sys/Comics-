@@ -26,7 +26,10 @@ jobs:
         run: |
           PC="${PUB_CACHE:-$HOME/.pub-cache}/hosted/pub.dev"
           show(){ for f in "$@"; do echo "=====FILE $f"; grep -v -E '^\s*///?' "$f" | grep -v -E '^\s*$'; done; }
-          show $PC/file_picker-*/lib/src/file_picker.dart $PC/file_picker-*/lib/src/platform_file.dart
+          set +e
+          FPI=$(ls -d $PC/file_picker_platform_interface-* | head -1)
+          find $FPI/lib -name '*.dart' | head -40
+          show $(grep -rl -E 'class PlatformFile|class AndroidOptions|enum FileType' $FPI/lib)
           show $PC/google_mlkit_translation-*/lib/src/on_device_translator.dart | head -120
           show $PC/google_mlkit_text_recognition-*/lib/src/text_recognizer.dart | head -200
           grep -n -E 'factory InputImage|static InputImage|InputImage\.' $PC/google_mlkit_commons-*/lib/src/input_image.dart | head
