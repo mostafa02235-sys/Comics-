@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../engine/covers.dart';
 import '../engine/lettering.dart';
 import '../engine/raster.dart';
 import '../models/models.dart';
@@ -45,12 +46,15 @@ class _ComposeArgs {
   final bool jpg;
   final int quality;
   final String outPath;
+  final List<CoverOp> covers;
   const _ComposeArgs(this.basePath, this.overlays, this.scale, this.jpg,
-      this.quality, this.outPath);
+      this.quality, this.outPath, [this.covers = const []]);
 }
 
 void _compose(_ComposeArgs a) {
   var ras = Raster.decodeFile(a.basePath);
+  // Order as in the editor: image → white covers → Arabic lettering.
+  applyCovers(ras, a.covers);
   for (final o in a.overlays) {
     ras.blendOver(Raster(o.w, o.h, o.rgba), o.x, o.y);
   }
@@ -105,7 +109,7 @@ class ExportService {
     final overlays = await _overlays(page);
     final base = processor.displayPath(p, page);
     await Isolate.run(() =>
-        _compose(_ComposeArgs(base, overlays, scale, jpg, quality, outPath)));
+        _compose(_ComposeArgs(base, overlays, scale, jpg, quality, outPath, [for (final c in page.covers) c.copy()])));
     return File(outPath);
   }
 

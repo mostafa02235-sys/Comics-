@@ -12,6 +12,7 @@ import '../engine/cleaner.dart';
 import '../engine/inspector.dart';
 import '../engine/raster.dart';
 import '../engine/ai_region.dart';
+import '../engine/bubble_fill.dart' show measureShape;
 import '../engine/smart_clean.dart';
 import '../engine/lettering.dart' as lettering;
 import '../models/models.dart';
@@ -224,8 +225,9 @@ class PageProcessor {
           r.qaNotes = o.notes;
           mem.rememberLine(r.sourceText, r.translation, approved: false);
         }
-        // Make every new line fit its balloon; lines that are still too long
-        // get a shorter version from the AI translator.
+        // Make every new line fit its balloon (measured real shape); lines
+        // that are still too long get shorter versions from the AI translator.
+        await measureShapes(p, page, targets);
         final unfit = <String>{
           for (final r in targets)
             if (r.translation.trim().isNotEmpty && !PageDoctor.fitRegion(r)) r.id,
@@ -325,10 +327,37 @@ class PageProcessor {
       final res = await prov.shorten(items, ctx);
       final mem = await memoryOf(p);
       for (final r in targets) {
-        final t = res[r.id];
-        if (t == null || t.trim().isEmpty || t.length >= r.translation.length) continue;
-        r.alternatives = [r.translation, ...r.alternatives.where((a) => a != t)].take(4).toList();
-        r.translation = postProcessArabic(t, settings);
+        final opts = res[r.id];
+        if (opts == null || opts.isEmpty) continue;
+        final before = r.translation;
+        final cands = [
+          for (final o in opts)
+            if (o.text.trim().isNotEmpty && o.text.length < before.length)
+              (text: postProcessArabic(o.text, settings), keeps: o.keepsMeaning, lost: o.lost),
+        ];
+        if (cands.isEmpty) continue;
+        // Offer every version: the user can compare and choose.
+        r.alternatives = [
+          before,
+          ...cands.map((c) => c.text),
+          ...r.alternatives,
+        ].where((a) => a.trim().isNotEmpty).toSet().take(6).toList();
+        for (final c in cands) {
+          r.altNotes[c.text] = c.keeps ? '' : (c.lost.isEmpty ? '-' : c.lost);
+        }
+        // Chosen automatically only when the editor says it keeps the
+        // meaning and it really fits; the fullest such version wins.
+        String? pick;
+        for (final c in cands) {
+          if (!c.keeps) continue;
+          final test = r.copy()
+            ..translation = c.text
+            ..style.autoFit = true;
+          if (lettering.letteringFits(test) && (pick == null || c.text.length > pick.length)) pick = c.text;
+        }
+        if (pick == null) continue;
+        r.alternatives.remove(pick);
+        r.translation = pick;
         r.style.autoFit = true;
         mem.rememberLine(r.sourceText, r.translation, approved: false);
         changed++;
@@ -338,6 +367,41 @@ class PageProcessor {
     }
     store.touch(p);
     return changed;
+  }
+
+  /// Measures the real interior shape of the balloons of [regions] that do
+  /// not have one yet (projects made before, regions moved by hand).
+  /// Returns how many balloons were measured.
+  Future<int> measureShapes(Project p, ComicPage page, List<TextRegion> regions) async {
+    final todo = [
+      for (final r in regions)
+        if (r.shape.isEmpty && r.fillColor != null && r.type != RegionType.sfx && !r.manual) r,
+    ];
+    if (todo.isEmpty) return 0;
+    final path = originalPath(p, page);
+    final jsons = [for (final r in todo) r.toJson()];
+    final out = await Isolate.run(() {
+      final ras = Raster.decodeFile(path);
+      return [
+        for (final j in jsons)
+          () {
+            final r = TextRegion.fromJson(j);
+            return measureShape(ras, r) ? r.toJson() : null;
+          }(),
+      ];
+    });
+    int n = 0;
+    for (int i = 0; i < todo.length; i++) {
+      final j = out[i];
+      if (j == null) continue;
+      final m = TextRegion.fromJson(j);
+      todo[i]
+        ..bubbleRect = m.bubbleRect
+        ..shape = m.shape
+        ..layoutRect = m.layoutRect;
+      n++;
+    }
+    return n;
   }
 
   /// Share of the current translation that fits the balloon at a readable

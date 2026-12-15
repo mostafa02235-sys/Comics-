@@ -120,6 +120,10 @@ class TextRegion {
   String translation;
   List<String> alternatives;
 
+  /// Notes on alternatives (text → note), e.g. what a shorter version
+  /// leaves out ("" = keeps the meaning).
+  Map<String, String> altNotes;
+
   /// Whether the region should be translated / lettered.
   bool translate;
 
@@ -149,6 +153,13 @@ class TextRegion {
 
   /// Point inside the balloon chosen by the user (image coordinates).
   Offset? bubbleSeed;
+
+  /// Real inner shape of the balloon: for [shapeRows] evenly spaced rows
+  /// across [bubbleRect], the left and right edge of the interior (image
+  /// coordinates; NaN = no interior on that row). Empty = unknown, the
+  /// lettering then assumes a rounded balloon.
+  List<double> shape;
+  static const shapeRows = 32;
 
   /// OCR boxes of the single letters (or words / lines). The lettering mask
   /// is built only inside these. Empty for manual regions → [textRect].
@@ -182,12 +193,16 @@ class TextRegion {
     List<String>? cleanIssues,
     this.bubbleSeed,
     List<Rect>? letterRects,
+    List<double>? shape,
+    Map<String, String>? altNotes,
     this.qaScore,
     List<String>? qaNotes,
   })  : id = id ?? newId(),
         layoutRect = layoutRect ?? textRect,
         alternatives = alternatives ?? [],
         letterRects = letterRects ?? [],
+        shape = shape ?? [],
+        altNotes = altNotes ?? {},
         cleanIssues = cleanIssues ?? [],
         qaNotes = qaNotes ?? [],
         style = style ?? LetterStyle();
@@ -215,6 +230,8 @@ class TextRegion {
         if (cleanKind != null) 'ck': cleanKind,
         if (cleanIssues.isNotEmpty) 'ci': cleanIssues,
         if (bubbleSeed != null) 'seed': [bubbleSeed!.dx, bubbleSeed!.dy],
+        if (altNotes.isNotEmpty) 'an': altNotes,
+        if (shape.isNotEmpty) 'shp': [for (final v in shape) v.isNaN ? null : double.parse(v.toStringAsFixed(1))],
         if (letterRects.isNotEmpty) 'lr': [for (final r in letterRects) rectToJson(r)],
         if (qaScore != null) 'qa': qaScore,
         if (qaNotes.isNotEmpty) 'qaN': qaNotes,
@@ -239,6 +256,8 @@ class TextRegion {
             : null,
         speaker: j['spk'] as String? ?? '',
         letterRects: [for (final r in (j['lr'] as List? ?? const [])) rectFromJson(r)],
+        altNotes: {for (final e in ((j['an'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'},
+        shape: [for (final v in (j['shp'] as List? ?? const [])) v == null ? double.nan : (v as num).toDouble()],
         cleanMethod: CleanMethod.values.firstWhere((e) => e.name == j['cm'], orElse: () => CleanMethod.auto),
         cleanStatus: CleanStatus.values.firstWhere((e) => e.name == j['cs'], orElse: () => CleanStatus.none),
         cleanConfidence: (j['cc'] as num?)?.toDouble(),
@@ -258,6 +277,85 @@ enum PageStage { imported, detected, translated, cleaned, lettered }
 PageStage stageFrom(String? s) => PageStage.values
     .firstWhere((e) => e.name == s, orElse: () => PageStage.imported);
 
+/// Shape of a white cover.
+/// brush – a finger stroke (points + radius); rect / ellipse – a box;
+/// polygon – a closed outline (polygon or freehand selection).
+enum CoverShape { brush, rect, ellipse, polygon }
+
+/// One white cover (or cover eraser) on a page. Covers are a separate,
+/// non-destructive layer drawn over the page image in their order: a cover
+/// paints white, an eraser ([erase]) removes earlier covers where it goes.
+/// The page image itself is never modified.
+class CoverOp {
+  String id;
+  CoverShape shape;
+  bool erase;
+
+  /// Image coordinates. brush: the stroke; polygon: the outline;
+  /// rect / ellipse: two opposite corners.
+  List<Offset> points;
+  double radius; // brush only
+  double opacity; // 0..1
+  int color; // ARGB, white by default
+
+  CoverOp({
+    String? id,
+    required this.shape,
+    required this.points,
+    this.erase = false,
+    this.radius = 12,
+    this.opacity = 1,
+    this.color = 0xFFFFFFFF,
+  }) : id = id ?? newId();
+
+  Rect get bounds {
+    if (points.isEmpty) return Rect.zero;
+    var r = Rect.fromPoints(points.first, points.first);
+    for (final p in points) {
+      r = r.expandToInclude(Rect.fromPoints(p, p));
+    }
+    return shape == CoverShape.brush ? r.inflate(radius) : r;
+  }
+
+  /// Moves the cover by [d].
+  void move(Offset d) => points = [for (final p in points) p + d];
+
+  /// Maps the cover from bounds [from] to [to] (resize / move).
+  void reshape(Rect from, Rect to) {
+    final f = shape == CoverShape.brush ? from.deflate(radius) : from;
+    final t = shape == CoverShape.brush ? to.deflate(radius) : to;
+    final sx = f.width.abs() < 1e-6 ? 1.0 : t.width / f.width;
+    final sy = f.height.abs() < 1e-6 ? 1.0 : t.height / f.height;
+    points = [for (final p in points) Offset(t.left + (p.dx - f.left) * sx, t.top + (p.dy - f.top) * sy)];
+    if (shape == CoverShape.brush) radius = (radius * ((sx.abs() + sy.abs()) / 2)).clamp(1.0, 2000.0);
+  }
+
+  CoverOp copy() => CoverOp.fromJson(toJson());
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        's': shape.name,
+        if (erase) 'e': true,
+        'p': [for (final p in points) ...[p.dx, p.dy]],
+        if (shape == CoverShape.brush) 'r': radius,
+        if (opacity != 1) 'o': opacity,
+        if (color != 0xFFFFFFFF) 'c': color,
+      };
+
+  factory CoverOp.fromJson(Map<String, dynamic> j) {
+    final raw = (j['p'] as List? ?? const []).map((e) => (e as num).toDouble()).toList();
+    return CoverOp(
+      id: j['id'] as String?,
+      shape: CoverShape.values.firstWhere((e) => e.name == j['s'], orElse: () => CoverShape.polygon),
+      erase: j['e'] as bool? ?? false,
+      points: [for (int i = 0; i + 1 < raw.length; i += 2) Offset(raw[i], raw[i + 1])],
+      radius: (j['r'] as num?)?.toDouble() ?? 12,
+      opacity: (j['o'] as num?)?.toDouble() ?? 1,
+      color: j['c'] as int? ?? 0xFFFFFFFF,
+    );
+  }
+}
+
 class ComicPage {
   String id;
 
@@ -274,6 +372,9 @@ class ComicPage {
   PageStage stage;
   String? error;
 
+  /// White covers: a separate layer over the image (non-destructive).
+  List<CoverOp> covers;
+
   ComicPage({
     String? id,
     required this.originalFile,
@@ -284,9 +385,11 @@ class ComicPage {
     List<TextRegion>? regions,
     this.stage = PageStage.imported,
     this.error,
+    List<CoverOp>? covers,
   })  : id = id ?? newId(),
         cleanVersions = cleanVersions ?? [],
-        regions = regions ?? [];
+        regions = regions ?? [],
+        covers = covers ?? [];
 
   String? get currentCleanFile =>
       cleanIndex >= 0 && cleanIndex < cleanVersions.length
@@ -303,6 +406,7 @@ class ComicPage {
         'regions': regions.map((r) => r.toJson()).toList(),
         'stage': stage.name,
         'error': error,
+        if (covers.isNotEmpty) 'covers': [for (final c in covers) c.toJson()],
       };
 
   factory ComicPage.fromJson(Map<String, dynamic> j) => ComicPage(
@@ -322,6 +426,10 @@ class ComicPage {
             [],
         stage: stageFrom(j['stage'] as String?),
         error: j['error'] as String?,
+        covers: [
+          for (final c in (j['covers'] as List? ?? const []))
+            CoverOp.fromJson((c as Map).cast<String, dynamic>())
+        ],
       );
 }
 

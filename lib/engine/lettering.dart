@@ -151,11 +151,13 @@ class LetterLayout {
 }
 
 /// The area text may occupy: the layout box, further limited by the
-/// balloon's rounded outline for speech balloons.
+/// balloon — its real measured interior when known, otherwise a rounded
+/// approximation for speech balloons.
 class _Area {
   final Rect box;
   final Rect? oval; // padded balloon, super-ellipse
-  _Area(this.box, this.oval);
+  final _Shape? shape; // measured balloon interior
+  _Area(this.box, this.oval, [this.shape]);
 
   static const _p = 2.3; // super-ellipse exponent, stays inside the real ellipse when scaled
 
@@ -163,6 +165,13 @@ class _Area {
   (double, double)? span(double y0, double y1) {
     if (y0 < box.top - 0.5 || y1 > box.bottom + 0.5) return null;
     double l = box.left, r = box.right;
+    final sh = shape;
+    if (sh != null) {
+      final s = sh.span(y0, y1);
+      if (s == null) return null;
+      l = math.max(l, s.$1);
+      r = math.min(r, s.$2);
+    }
     final o = oval;
     if (o != null) {
       final cy = o.center.dy, ry = o.height / 2, rx = o.width / 2;
@@ -177,14 +186,85 @@ class _Area {
     return (l, r);
   }
 
-  double get top => oval == null ? box.top : math.max(box.top, oval!.top);
-  double get bottom => oval == null ? box.bottom : math.min(box.bottom, oval!.bottom);
+  double get top => math.max(box.top, shape?.top ?? oval?.top ?? box.top);
+  double get bottom => math.min(box.bottom, shape?.bottom ?? oval?.bottom ?? box.bottom);
   double get centerY => (top + bottom) / 2;
+  double get width => shape?.width ?? (oval ?? box).width;
+}
+
+/// Measured balloon interior with an inner margin, so letters never touch
+/// the outline.
+class _Shape {
+  final Rect rect;
+  final List<double> rows; // left,right per row
+  final double padX, padY;
+  _Shape(this.rect, this.rows, this.padX, this.padY);
+
+  int get n => rows.length ~/ 2;
+
+  (double, double)? _edgesAt(double y) {
+    final f = (y - rect.top) / rect.height * n - 0.5;
+    if (f < -0.5 || f > n - 0.5) return null;
+    final i0 = f.floor().clamp(0, n - 1), i1 = f.ceil().clamp(0, n - 1);
+    final t = (f - i0).clamp(0.0, 1.0);
+    final l0 = rows[i0 * 2], r0 = rows[i0 * 2 + 1], l1 = rows[i1 * 2], r1 = rows[i1 * 2 + 1];
+    if (l0.isNaN || l1.isNaN) return null;
+    return (l0 + (l1 - l0) * t, r0 + (r1 - r0) * t);
+  }
+
+  /// Horizontal range free for a line from [y0] to [y1] (all rows it
+  /// touches, plus the vertical margin).
+  (double, double)? span(double y0, double y1) {
+    // Arabic marks (madda, hamza, dots, shadda) reach above and below the
+    // line box: keep room for them too.
+    final extra = (y1 - y0) * 0.15;
+    final a = y0 - padY - extra, b = y1 + padY + extra;
+    final step = math.max(1.0, rect.height / n / 2);
+    double l = -double.infinity, r = double.infinity;
+    for (double y = a;; y += step) {
+      final yy = math.min(y, b);
+      final e = _edgesAt(yy);
+      if (e == null) return null;
+      l = math.max(l, e.$1);
+      r = math.min(r, e.$2);
+      if (yy >= b) break;
+    }
+    l += padX;
+    r -= padX;
+    return r - l >= 2 ? (l, r) : null;
+  }
+
+  double get top {
+    for (int i = 0; i < n; i++) {
+      if (!rows[i * 2].isNaN) return rect.top + i * rect.height / n + padY;
+    }
+    return rect.top;
+  }
+
+  double get bottom {
+    for (int i = n - 1; i >= 0; i--) {
+      if (!rows[i * 2].isNaN) return rect.top + (i + 1) * rect.height / n - padY;
+    }
+    return rect.bottom;
+  }
+
+  double get width {
+    double w = 0;
+    for (int i = 0; i < n; i++) {
+      if (!rows[i * 2].isNaN) w = math.max(w, rows[i * 2 + 1] - rows[i * 2]);
+    }
+    return w;
+  }
 }
 
 _Area _areaOf(TextRegion r) {
   final box = r.layoutRect;
   final b = r.bubbleRect;
+  if (r.shape.length == TextRegion.shapeRows * 2 && r.fillColor != null && b.width > 4 && b.height > 4) {
+    // Real balloon interior: margin of ~6 % (at least 3 px) to the outline.
+    final pad = math.max(3.0, math.min(b.width, b.height) * 0.06);
+    return _Area(box, null, _Shape(b, r.shape, pad, pad * 0.6));
+  }
   final balloon = r.type == RegionType.speech &&
       r.fillColor != null &&
       !r.manual &&
@@ -199,6 +279,21 @@ _Area _areaOf(TextRegion r) {
   final oval = Rect.fromCenter(
       center: c, width: b.width * 0.92 - 4, height: b.height * 0.90 - 4);
   return _Area(box, oval);
+}
+
+/// Short Arabic words that should not end a line (they belong to the
+/// next word): conjunctions, prepositions, particles.
+const _clingers = {
+  'و', 'في', 'من', 'على', 'إلى', 'الى', 'عن', 'لا', 'ما', 'أن', 'ان', 'إن', 'يا', 'لم', 'لن', 'قد',
+  'ثم', 'أو', 'او', 'بل', 'كي', 'مع', 'هل', 'لكن', 'حتى', 'منذ', 'إذا', 'اذا', 'كل', 'بعد', 'قبل',
+};
+
+/// Extra "fullness" charged for a line break after word [i] (0-based):
+/// ending a line on a particle, or leaving a lonely last word.
+double _breakPenalty(List<String> words, int i, bool last) {
+  final w = words[i].replaceAll(RegExp(r'[،؟!.…,:؛"«»]'), '');
+  if (!last && _clingers.contains(w)) return 0.25;
+  return 0;
 }
 
 final _wordCache = <String, double>{};
@@ -231,7 +326,7 @@ double _lineWidthPx(String text, LetterStyle s, double size, double spacing) {
 
 /// Splits words[0..] into [n] lines with the given widths, minimising the
 /// fullest line (balanced lines). Returns (break indices, max fill ratio).
-(List<int>, double)? _balance(List<double> w, double space, List<double> avail) {
+(List<int>, double)? _balance(List<double> w, double space, List<double> avail, [List<String>? words]) {
   final n = avail.length, m = w.length;
   if (m < n) return null;
   final pre = List<double>.filled(m + 1, 0);
@@ -248,7 +343,11 @@ double _lineWidthPx(String text, LetterStyle s, double size, double spacing) {
       for (int j = k - 1; j < i; j++) {
         if (best[k - 1][j] == inf) continue;
         final ratio = lineW(j, i) / avail[k - 1];
-        final c = math.max(best[k - 1][j], ratio);
+        if (ratio > 1) continue; // never wider than the line's room
+        var pen = words == null ? 0.0 : _breakPenalty(words, i - 1, i == m);
+        // A single word alone on the last line of a longer text looks odd.
+        if (words != null && i == m && n > 1 && m >= 4 && i - j == 1) pen += 0.08;
+        final c = math.max(best[k - 1][j], ratio + pen);
         if (c < best[k][i]) {
           best[k][i] = c;
           from[k][i] = j;
@@ -276,7 +375,7 @@ class _Candidate {
 
 /// Best arrangement of [words] at one size and spacing (null = impossible).
 _Candidate? _arrange(List<String> words, LetterStyle s, double size, double spacing, _Area area,
-    double aspect) {
+    double aspect, {bool natural = false}) {
   final lh = size * spacing;
   final avail = area.bottom - area.top;
   final maxN = math.min(words.length, (avail / lh).floor());
@@ -298,8 +397,10 @@ _Candidate? _arrange(List<String> words, LetterStyle s, double size, double spac
       spans.add(Rect.fromLTRB(sp.$1, y0, sp.$2, y1));
     }
     if (!ok) continue;
-    final bal = _balance(w, space, [for (final r in spans) r.width]);
-    if (bal == null || bal.$2 > 1) continue;
+    final bal = _balance(w, space, [for (final r in spans) r.width], words) ??
+        _balance(w, space, [for (final r in spans) r.width]);
+    // natural: only arrangements without awkward breaks (penalties count).
+    if (bal == null || bal.$2 > (natural ? 1.0 : 1.2)) continue;
     final lines = <String>[];
     int a = 0;
     for (final b in bal.$1) {
@@ -337,7 +438,7 @@ LetterLayout layoutOf(TextRegion r) {
   }
   final s = r.style;
   final key =
-      '$text|${jsonEncode(s.toJson())}|${r.layoutRect}|${r.bubbleRect}|${r.textRect}|${r.type.name}|${r.fillColor}|${r.manual}|${r.sourceText.length}';
+      '$text|${jsonEncode(s.toJson())}|${r.layoutRect}|${r.bubbleRect}|${r.textRect}|${r.type.name}|${r.fillColor}|${r.manual}|${r.sourceText.length}|${Object.hashAll(r.shape)}';
   final hit = _layoutCache[key];
   if (hit != null) return hit;
   final res = _compute(r, text);
@@ -350,7 +451,7 @@ LetterLayout _compute(TextRegion r, String text) {
   final s = r.style;
   final area = _areaOf(r);
   final words = text.split(' ');
-  final areaW = (area.oval ?? area.box).width;
+  final areaW = area.width;
   final areaH = area.bottom - area.top;
   final aspect = (areaW / math.max(1, areaH)).clamp(0.4, 6.0);
   final src = sourceFontPx(r);
@@ -374,11 +475,20 @@ LetterLayout _compute(TextRegion r, String text) {
   final target = math.min(src * 1.05, areaH * 0.9);
   final hiSpacing = math.max(s.lineHeight, 1.2);
   final spacings = [hiSpacing, (hiSpacing + 1.08) / 2, 1.08];
+  // Priorities: natural lines → line breaks → spacing → gradually smaller
+  // size. A line ending on a particle is accepted only if nothing natural
+  // fits down to 85 % of the natural size.
+  final naturalFloor = math.max(minReadable, target * 0.85);
   for (double size = math.max(target, minReadable); size >= minReadable - 0.01; size *= 0.95) {
-    for (final spacing in spacings) {
-      final c = _arrange(words, s, size, spacing, area, aspect);
-      if (c != null && _verify(c, s, size, spacing, widths)) {
-        return done(c, size, spacing, true);
+    // At every size natural lines are tried first; below 85 % of the
+    // natural size a break on a particle is accepted rather than shrinking
+    // the text further.
+    for (final natural in size <= naturalFloor ? [true, false] : [true]) {
+      for (final spacing in spacings) {
+        final c = _arrange(words, s, size, spacing, area, aspect, natural: natural);
+        if (c != null && _verify(c, s, size, spacing, widths)) {
+          return done(c, size, spacing, true);
+        }
       }
     }
     if (size <= minReadable) break;

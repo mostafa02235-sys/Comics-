@@ -709,22 +709,33 @@ class AiTranslationProvider extends TranslationProvider {
 
   /// Shorter versions of the drafts that keep meaning, tone and voice but
   /// fit "max_chars" (the balloon is too small for the current wording).
-  Future<Map<String, String>> shorten(List<TranslationItem> items, TranslationContext ctx) async {
+  Future<Map<String, List<ShortOption>>> shorten(List<TranslationItem> items, TranslationContext ctx) async {
     final sys = StringBuffer()
       ..writeln('You are the chief Arabic editor of a comic localisation studio. These Arabic lines do not fit their speech balloons.')
-      ..writeln('Rewrite each "draft" so it is at most "max_chars" characters, keeping the meaning of the English, the emotion, the character voice and the register. Prefer shorter synonyms and natural ellipsis; never drop essential information; never add English or quotation marks.')
+      ..writeln('For each item give up to 2 shorter Arabic versions of the "draft", each at most "max_chars" characters: first the closest to the full meaning, then a more compact one.')
+      ..writeln('Keep the meaning of the English, the emotion, the intention and the character voice and register. Prefer shorter synonyms and natural ellipsis; never add English or quotation marks.')
+      ..writeln('Be honest about each version: "keeps_meaning" is true only if nothing important of the English is lost; otherwise false and say in "lost" (Arabic, a few words) what is missing.')
       ..writeln(registerInstruction(ctx.settings))
       ..write(_memoryBlock(ctx))
-      ..writeln('OUTPUT: one JSON object only: {"items": [{"id": "<id>", "short": "<shorter Arabic>"}]}');
+      ..writeln('OUTPUT: one JSON object only: {"items": [{"id": "<id>", "options": [{"text": "<shorter Arabic>", "keeps_meaning": true, "lost": ""}]}]}');
     final reply = await client.complete(
         system: sys.toString(), user: _userMessage(items, ctx, review: true), temperature: 0.4, maxTokens: 4000);
     final j = extractJsonObject(reply);
-    return {
-      for (final it in (j['items'] as List? ?? const []).whereType<Map>())
-        if (it['id'] != null && _hasArabic('${it['short']}'))
-          it['id'].toString(): autoCorrectArabic('${it['short']}'.trim(),
-              arabicPunctuation: ctx.settings.arabicPunctuation),
-    };
+    final out = <String, List<ShortOption>>{};
+    for (final it in (j['items'] as List? ?? const []).whereType<Map>()) {
+      final id = it['id']?.toString();
+      if (id == null) continue;
+      final opts = <ShortOption>[];
+      final raw = it['options'] is List ? it['options'] as List : [if (it['short'] != null) {'text': it['short'], 'keeps_meaning': true}];
+      for (final o in raw.whereType<Map>()) {
+        final t = '${o['text'] ?? ''}'.trim();
+        if (!_hasArabic(t)) continue;
+        opts.add(ShortOption(autoCorrectArabic(t, arabicPunctuation: ctx.settings.arabicPunctuation),
+            keepsMeaning: o['keeps_meaning'] != false, lost: '${o['lost'] ?? ''}'.trim()));
+      }
+      if (opts.isNotEmpty) out[id] = opts;
+    }
+    return out;
   }
 
   @override
@@ -749,6 +760,18 @@ class AiTranslationProvider extends TranslationProvider {
 
   @override
   Future<void> dispose() async => client.close();
+}
+
+/// A shorter version of a translation proposed by the AI editor.
+class ShortOption {
+  final String text;
+
+  /// The editor says nothing important of the original is lost.
+  final bool keepsMeaning;
+
+  /// What is missing when [keepsMeaning] is false.
+  final String lost;
+  const ShortOption(this.text, {this.keepsMeaning = true, this.lost = ''});
 }
 
 /// Robustly extracts {"items":[...]} from a model reply (may be fenced).

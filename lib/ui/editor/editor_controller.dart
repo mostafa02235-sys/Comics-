@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 
 import '../../engine/cleaner.dart';
 import '../../engine/detector.dart';
+import '../../engine/covers.dart';
+import '../../engine/lettering.dart';
 import '../../engine/smart_clean.dart';
 import '../../models/models.dart';
 import '../../services/page_doctor.dart';
@@ -13,13 +15,17 @@ import '../../services/page_processor.dart';
 import '../../services/translation_service.dart';
 
 /// Workspaces of the editor dock. Compare is a view toggle in the top bar.
-enum EditorMode { detect, translate, clean, letter, ai, export, compare }
+enum EditorMode { detect, translate, clean, letter, ai, export, compare, cover }
+
+/// Tools of the White Cover mode.
+enum CoverTool { brush, eraser, rect, ellipse, freehand, polygon, select }
 
 class _Snap {
   final String regions;
   final int cleanIndex;
   final PageStage stage;
-  const _Snap(this.regions, this.cleanIndex, this.stage);
+  final String covers;
+  const _Snap(this.regions, this.cleanIndex, this.stage, [this.covers = '[]']);
 }
 
 /// State of the page editor. Every editing action first records a snapshot
@@ -67,6 +73,187 @@ class EditorController extends ChangeNotifier {
 
   /// Waiting for the user to tap inside the selected region's balloon.
   bool pickingBubble = false;
+
+  // ---- white covers (separate, non-destructive layer) -----------------------
+
+  CoverTool coverTool = CoverTool.brush;
+
+  /// Preview: the finished page (image, covers, text) without boxes,
+  /// handles or markers.
+  bool preview = false;
+
+  void togglePreview() {
+    preview = !preview;
+    notifyListeners();
+  }
+  double coverBrush = 0; // radius in image px; 0 = automatic
+  double coverOpacity = 1;
+  String? selectedCoverId;
+
+  /// Finger stroke being drawn (brush / eraser), image coordinates.
+  final List<Offset> coverStroke = [];
+
+  /// Shape drawn but not applied yet (rect / ellipse / freehand / polygon):
+  /// it can still be adjusted, then APPLY WHITE COVER adds it.
+  CoverOp? coverDraft;
+
+  double get effectiveCoverBrush =>
+      coverBrush > 0 ? coverBrush : (page.width + page.height) / 2 * 0.012 + 4;
+
+  CoverOp? get selectedCover {
+    for (final c in page.covers) {
+      if (c.id == selectedCoverId) return c;
+    }
+    return null;
+  }
+
+  void setCoverTool(CoverTool t) {
+    coverTool = t;
+    coverStroke.clear();
+    if (t != CoverTool.select) selectedCoverId = null;
+    if (coverDraft != null && !_draftFits(t)) coverDraft = null;
+    notifyListeners();
+  }
+
+  bool _draftFits(CoverTool t) => switch (coverDraft!.shape) {
+        CoverShape.rect => t == CoverTool.rect,
+        CoverShape.ellipse => t == CoverTool.ellipse,
+        CoverShape.polygon => t == CoverTool.freehand || t == CoverTool.polygon,
+        CoverShape.brush => false,
+      };
+
+  /// Adds the finished brush / eraser stroke as a cover.
+  void commitCoverStroke() {
+    if (coverStroke.isEmpty) return;
+    checkpoint();
+    page.covers.add(CoverOp(
+      shape: CoverShape.brush,
+      erase: coverTool == CoverTool.eraser,
+      points: List.of(coverStroke),
+      radius: effectiveCoverBrush,
+      opacity: coverTool == CoverTool.eraser ? 1 : coverOpacity,
+    ));
+    coverStroke.clear();
+    changed();
+  }
+
+  /// Starts / updates the shape draft from a drag ([a] → [b]).
+  void dragDraft(Offset a, Offset b) {
+    final shape = switch (coverTool) {
+      CoverTool.ellipse => CoverShape.ellipse,
+      _ => CoverShape.rect,
+    };
+    coverDraft = CoverOp(shape: shape, points: [a, b], opacity: coverOpacity);
+    notifyListeners();
+  }
+
+  /// Freehand selection: the finger path becomes the draft outline.
+  void freehandDraft(List<Offset> pts) {
+    coverDraft = pts.length < 3 ? null : CoverOp(shape: CoverShape.polygon, points: List.of(pts), opacity: coverOpacity);
+    notifyListeners();
+  }
+
+  /// Polygon: each tap adds a corner to the draft.
+  void addPolygonPoint(Offset p) {
+    final d = coverDraft;
+    if (d == null || d.shape != CoverShape.polygon) {
+      coverDraft = CoverOp(shape: CoverShape.polygon, points: [p], opacity: coverOpacity);
+    } else {
+      d.points = [...d.points, p];
+    }
+    notifyListeners();
+  }
+
+  /// Moves one point of the draft (handles) or the whole draft.
+  void moveDraftPoint(int i, Offset d) {
+    final c = coverDraft;
+    if (c == null || i < 0 || i >= c.points.length) return;
+    c.points = [for (int k = 0; k < c.points.length; k++) k == i ? c.points[k] + d : c.points[k]];
+    notifyListeners();
+  }
+
+  void moveDraft(Offset d) {
+    coverDraft?.move(d);
+    notifyListeners();
+  }
+
+  /// APPLY WHITE COVER: the draft becomes a cover of the layer.
+  bool applyCoverDraft() {
+    final d = coverDraft;
+    if (d == null) return false;
+    final ok = d.shape == CoverShape.polygon ? d.points.length >= 3 : d.bounds.width >= 1 && d.bounds.height >= 1;
+    if (!ok) return false;
+    checkpoint();
+    d.opacity = coverOpacity;
+    page.covers.add(d);
+    coverDraft = null;
+    changed();
+    return true;
+  }
+
+  void cancelCoverDraft() {
+    coverDraft = null;
+    notifyListeners();
+  }
+
+  /// Selects the topmost cover at [p] (or none).
+  void selectCoverAt(Offset p) {
+    selectedCoverId = coverAt(page.covers, p)?.id;
+    final c = selectedCover;
+    if (c != null) coverOpacity = c.opacity;
+    notifyListeners();
+  }
+
+  /// Moves the selected cover (call [checkpoint] when the gesture starts).
+  void moveSelectedCover(Offset d) {
+    final c = selectedCover;
+    if (c == null) return;
+    c.move(d);
+    revision++;
+    notifyListeners();
+  }
+
+  /// Resizes the selected cover to [bounds].
+  void resizeSelectedCover(Rect bounds) {
+    final c = selectedCover;
+    if (c == null || bounds.width < 2 || bounds.height < 2) return;
+    c.reshape(c.bounds, bounds);
+    revision++;
+    notifyListeners();
+  }
+
+  void endCoverEdit() => changed();
+
+  void setSelectedCoverOpacity(double v, {bool record = true}) {
+    coverOpacity = v;
+    final c = selectedCover;
+    if (c != null) {
+      if (record) checkpoint();
+      c.opacity = v;
+      changed();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  void deleteSelectedCover() {
+    final c = selectedCover;
+    if (c == null) return;
+    checkpoint();
+    page.covers.remove(c);
+    selectedCoverId = null;
+    changed();
+  }
+
+  /// Removes every cover of the page (the original image is unchanged).
+  void clearCovers() {
+    if (page.covers.isEmpty) return;
+    checkpoint();
+    page.covers.clear();
+    selectedCoverId = null;
+    coverDraft = null;
+    changed();
+  }
 
   /// Polygon (lasso) selection tool and the points drawn so far.
   bool lasso = false;
@@ -131,7 +318,7 @@ class EditorController extends ChangeNotifier {
   int indexOf(TextRegion r) => page.regions.indexOf(r);
 
   _Snap _snap() => _Snap(jsonEncode(page.regions.map((r) => r.toJson()).toList()),
-      page.cleanIndex, page.stage);
+      page.cleanIndex, page.stage, jsonEncode([for (final c in page.covers) c.toJson()]));
 
   void _restore(_Snap s) {
     page.regions = (jsonDecode(s.regions) as List)
@@ -139,6 +326,10 @@ class EditorController extends ChangeNotifier {
         .toList();
     page.cleanIndex = s.cleanIndex.clamp(-1, page.cleanVersions.length - 1);
     page.stage = s.stage;
+    page.covers = [
+      for (final c in jsonDecode(s.covers) as List) CoverOp.fromJson((c as Map).cast<String, dynamic>())
+    ];
+    if (page.covers.every((c) => c.id != selectedCoverId)) selectedCoverId = null;
     if (selected == null) selectedId = null;
   }
 
@@ -180,6 +371,11 @@ class EditorController extends ChangeNotifier {
     addingRegion = false;
     draftRect = null;
     eyedropper = false;
+    if (m != EditorMode.cover) {
+      coverDraft = null;
+      coverStroke.clear();
+      selectedCoverId = null;
+    }
     if (m != EditorMode.clean) {
       drawEnabled = false;
       lasso = false;
@@ -420,6 +616,53 @@ class EditorController extends ChangeNotifier {
     final ok = PageDoctor.fitRegion(r);
     changed();
     return ok;
+  }
+
+  /// AUTO FIT: measures the balloon's real shape if needed, gives the text
+  /// the whole balloon again and lets the fitter choose lines, spacing and
+  /// size. Returns whether it fits.
+  Future<bool> autoFit(TextRegion r, String label) => _busy(label, () async {
+        checkpoint();
+        if (r.shape.isEmpty) await _safe(() => processor.measureShapes(project, page, [r]));
+        if (r.shape.isNotEmpty) {
+          r.layoutRect = r.bubbleRect;
+        } else if (!r.manual) {
+          r.layoutRect = layoutFor(r.bubbleRect, r.textRect, r.type, r.type == RegionType.caption);
+        }
+        r.style.autoFit = true;
+        r.style.lineHeight = 1.15;
+        final ok = PageDoctor.fitRegion(r);
+        changed();
+        return ok;
+      });
+
+  /// A+ / A−: one step bigger or smaller than the size shown now (turns
+  /// automatic sizing off for this text).
+  void stepFont(TextRegion r, double factor) {
+    final now = effectiveFontSize(r);
+    editStyle(r, (s) {
+      s.autoFit = false;
+      s.fontSize = (now * factor).clamp(6.0, 400.0);
+    });
+  }
+
+  /// Line spacing one step up / down.
+  void stepSpacing(TextRegion r, double delta) {
+    final now = r.style.autoFit ? layoutOf(r).lineSpacing : r.style.lineHeight;
+    editStyle(r, (s) => s.lineHeight = (now + delta).clamp(0.8, 2.2));
+  }
+
+  /// Uses another version (alternative / shorter one) as the translation;
+  /// the current one is kept among the alternatives.
+  void chooseTranslation(TextRegion r, String text) {
+    if (text == r.translation) return;
+    checkpoint();
+    final old = r.translation;
+    r.alternatives = [old, ...r.alternatives.where((a) => a != text && a != old)];
+    r.translation = text;
+    r.style.autoFit = true;
+    PageDoctor.fitRegion(r);
+    changed();
   }
 
   /// Asks the AI for a shorter translation of [r] that fits its balloon.

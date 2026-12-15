@@ -251,7 +251,12 @@ int fillInterior(Raster ras, BubbleInterior b, {(int, int, int)? color}) {
 /// much larger than a balloon would be marks the region as "in a balloon".
 void refineBalloons(Raster ras, List<TextRegion> regions) {
   for (final r in regions) {
-    if (r.fillColor != null || r.type == RegionType.sfx) continue;
+    if (r.type == RegionType.sfx) continue;
+    if (r.fillColor != null) {
+      // Known balloon: record its real inner shape for the lettering.
+      measureShape(ras, r);
+      continue;
+    }
     final b = findInterior(ras, r.textRect);
     if (b == null || !b.reliable) continue;
     final ta = r.textRect.width * r.textRect.height;
@@ -262,5 +267,54 @@ void refineBalloons(Raster ras, List<TextRegion> regions) {
     r.bubbleRect = b.bounds;
     if (r.type == RegionType.other) r.type = RegionType.speech;
     r.layoutRect = layoutFor(r.bubbleRect, r.textRect, r.type, false);
+    r.shape = shapeOf(b);
+    if (r.shape.isNotEmpty) r.layoutRect = r.bubbleRect;
   }
+}
+
+/// Row spans of a balloon interior (see [TextRegion.shape]): for each of
+/// [TextRegion.shapeRows] rows the longest interior run (letters, being
+/// holes inside the interior, count as interior).
+List<double> shapeOf(BubbleInterior b) {
+  final m = b.mask;
+  const n = TextRegion.shapeRows;
+  final out = <double>[];
+  for (int i = 0; i < n; i++) {
+    final y = ((i + 0.5) * m.h / n).floor().clamp(0, m.h - 1);
+    int bestL = -1, bestR = -1, runL = -1;
+    for (int x = 0; x <= m.w; x++) {
+      final on = x < m.w && m.m[y * m.w + x] != 0;
+      if (on && runL < 0) runL = x;
+      if (!on && runL >= 0) {
+        if (x - runL > bestR - bestL) {
+          bestL = runL;
+          bestR = x;
+        }
+        runL = -1;
+      }
+    }
+    if (bestL < 0) {
+      out
+        ..add(double.nan)
+        ..add(double.nan);
+    } else {
+      out
+        ..add(m.x0 + bestL.toDouble())
+        ..add(m.x0 + bestR.toDouble());
+    }
+  }
+  return out;
+}
+
+/// Measures the real interior of the balloon of [r] (if it is a closed
+/// balloon) and lets the lettering use all of it. Returns true on success.
+bool measureShape(Raster ras, TextRegion r) {
+  final b = findInterior(ras, r.textRect);
+  if (b == null || !b.reliable) return false;
+  final ta = r.textRect.width * r.textRect.height;
+  if (b.bounds.width * b.bounds.height > ta * 25) return false; // not a balloon
+  r.bubbleRect = b.bounds;
+  r.shape = shapeOf(b);
+  r.layoutRect = b.bounds;
+  return true;
 }

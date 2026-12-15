@@ -234,3 +234,24 @@ Only a crop around each region (with ~50–130 px context) and its precise mask 
 * Text over artwork: no more destroyed faces or garbage blocks. Calm areas are rebuilt almost perfectly (e.g. 48 dB on skin); rebuilt artwork waits for approval; a rebuild that would be visibly wrong (a big caption across a face's mouth and jaw) is rejected and the original kept — use AI restoration (IOPaint) or the polygon tool there.
 * Every automatically accepted region scores > 30 dB against the clean artwork (checked by the test).
 * The CI fails if the engine damages > 0.1 % of the artwork, if balloon text is left, if a poor result is auto-accepted, or if v6 is not at least 10× less damaging than v4. The report and result images are attached to every CI run.
+
+## v7 — Arabic text fitting, shorter versions, White Cover layer
+
+### Text fitting (`lib/engine/lettering.dart`)
+* **Real balloon shape**: after detection (and on AUTO FIT for older projects) the balloon interior is measured at full resolution (`measureShape`, 32 row spans). Each line gets exactly the width the balloon has at its height, with a margin to the outline and extra room for Arabic marks above / below the line (madda, hamza, dots). Oval, cloud, jagged and coloured balloons all use their own shape.
+* Order of decisions: natural lines → line breaks → line spacing → gradually smaller size (never below a readable minimum based on the original lettering) → re-layout → verification of every shaped line width.
+* **No awkward breaks**: lines never end on a particle (و، في، من، على، لا، أن، يا …) while a natural arrangement exists; a single lonely last word is avoided; lines are balanced.
+* Arabic is rendered right-to-left with full shaping (Flutter text engine, bundled Arabic fonts); the text layer is transparent (no box, no background).
+* Tests render the lettering with the real fonts and check **every ink pixel lies inside the measured balloon interior** for short, medium and long Arabic in small, large, connected, cloud and jagged balloons.
+
+### Shorter translations
+The AI editor returns up to two shorter versions per line with an honest `keeps_meaning` flag (and what is lost otherwise). A version is chosen automatically only if it keeps the meaning **and** fits; all versions stay available — **Versions** shows each one with its length, whether it fits and the editor's note, and you pick.
+
+### Text tools
+Select text, edit translation, **A− / A+**, **AUTO FIT** (re-measures the balloon, gives the text the whole balloon, re-fits), lines closer / apart, font, alignment, drag the text and resize its box with the handles, versions.
+
+### White Cover (separate, non-destructive layer)
+* Tools: **brush** (adjustable size), **eraser** (removes parts of covers), **rectangle**, **ellipse**, **freehand selection**, **polygon** — shapes can be moved and their corners / points adjusted before **APPLY WHITE COVER**.
+* **Select**: tap a cover to move it, resize it with its corners, change its opacity or delete it; *Remove all covers* brings the page back.
+* Covers are stored as vector data in the project (`page.covers`), drawn between the page image and the Arabic text, and rendered into exports by `applyCovers` (anti-aliased; same result as the editor, tested). The page image and the original are never modified; undo / redo covers every change.
+* General: undo, redo, **Preview** (finished page without boxes and handles), **Save** (⋮ menu).

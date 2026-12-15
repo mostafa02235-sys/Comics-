@@ -92,6 +92,10 @@ class _PageCanvasState extends State<PageCanvas> {
 
   double get _hs => 24 / _scale; // handle size in image pixels
 
+  // White cover gesture in progress.
+  Offset? _coverDragStart;
+  final List<Offset> _coverPath = [];
+
   @override
   Widget build(BuildContext context) {
     final c = widget.c;
@@ -112,7 +116,8 @@ class _PageCanvasState extends State<PageCanvas> {
       final brushActive =
           c.mode == EditorMode.clean && (c.drawEnabled || c.eyedropper || c.pickingBubble || c.lasso);
       final drawingRegion = c.mode == EditorMode.detect && c.addingRegion;
-      final lockPan = brushActive || drawingRegion;
+      final coverMode = c.mode == EditorMode.cover && !c.preview;
+      final lockPan = brushActive || drawingRegion || (coverMode && c.coverTool != CoverTool.select);
 
       return InteractiveViewer(
         transformationController: _tc,
@@ -144,6 +149,23 @@ class _PageCanvasState extends State<PageCanvas> {
                 ),
               ),
             ),
+            // White covers: their own layer over the image, under the text.
+            if (page.covers.isNotEmpty || c.coverDraft != null || c.coverStroke.isNotEmpty)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: CoversPainter(
+                      page.covers,
+                      draft: coverMode ? c.coverDraft : null,
+                      stroke: coverMode ? List.of(c.coverStroke) : const [],
+                      strokeErase: c.coverTool == CoverTool.eraser,
+                      strokeRadius: c.effectiveCoverBrush,
+                      strokeOpacity: c.coverOpacity,
+                      revision: c.revision,
+                    ),
+                  ),
+                ),
+              ),
             if (c.showLettering && c.mode != EditorMode.detect)
               Positioned.fill(
                 child: IgnorePointer(
@@ -192,8 +214,9 @@ class _PageCanvasState extends State<PageCanvas> {
                   ),
                 ),
               ),
-            if (!c.showOriginal) ..._regionOverlays(c, interactiveSelection),
+            if (!c.showOriginal && !c.preview) ..._regionOverlays(c, interactiveSelection),
             if (!c.showOriginal &&
+                !c.preview &&
                 c.showLettering &&
                 (c.mode == EditorMode.letter || c.mode == EditorMode.translate))
               Positioned.fill(
@@ -202,6 +225,7 @@ class _PageCanvasState extends State<PageCanvas> {
                 ),
               ),
             if (!c.showOriginal &&
+                !c.preview &&
                 c.issues.isNotEmpty &&
                 (c.mode == EditorMode.ai || c.mode == EditorMode.clean))
               Positioned.fill(
@@ -211,6 +235,7 @@ class _PageCanvasState extends State<PageCanvas> {
               ),
             if (brushActive) _brushLayer(c, w, h),
             if (drawingRegion) _draftLayer(c),
+            if (coverMode && !c.showOriginal) ..._coverLayer(c, w, h),
           ]),
         ),
       );
@@ -219,7 +244,10 @@ class _PageCanvasState extends State<PageCanvas> {
 
   List<Widget> _regionOverlays(EditorController c, bool interactive) {
     final out = <Widget>[];
-    if (c.mode == EditorMode.compare || c.mode == EditorMode.ai || c.mode == EditorMode.export) {
+    if (c.mode == EditorMode.compare ||
+        c.mode == EditorMode.ai ||
+        c.mode == EditorMode.export ||
+        c.mode == EditorMode.cover) {
       return out;
     }
     final layoutMode = c.mode == EditorMode.letter;
@@ -329,6 +357,165 @@ class _PageCanvasState extends State<PageCanvas> {
       handle(Alignment.bottomRight,
           (x, d) => Rect.fromLTRB(x.left, x.top, x.right + d.dx, x.bottom + d.dy)),
     ];
+  }
+
+  Offset _clampTo(Offset p, double w, double h) => Offset(p.dx.clamp(0, w), p.dy.clamp(0, h));
+
+  /// White Cover mode: drawing / selection gestures, handles of the shape
+  /// being drawn and of the selected cover.
+  List<Widget> _coverLayer(EditorController c, double w, double h) {
+    final out = <Widget>[];
+    final tool = c.coverTool;
+    final drawing = _coverPath;
+    // 1. Gestures on the whole page.
+    out.add(Positioned.fill(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (d) {
+          final p = _clampTo(d.localPosition, w, h);
+          switch (tool) {
+            case CoverTool.polygon:
+              c.addPolygonPoint(p);
+            case CoverTool.select:
+              c.selectCoverAt(p);
+            case CoverTool.brush || CoverTool.eraser:
+              c.coverStroke
+                ..clear()
+                ..add(p);
+              c.commitCoverStroke();
+            default:
+              break;
+          }
+        },
+        onPanStart: tool == CoverTool.select || tool == CoverTool.polygon
+            ? null
+            : (d) {
+                final p = _clampTo(d.localPosition, w, h);
+                _coverDragStart = p;
+                drawing
+                  ..clear()
+                  ..add(p);
+                if (tool == CoverTool.brush || tool == CoverTool.eraser) {
+                  c.coverStroke
+                    ..clear()
+                    ..add(p);
+                  c.refresh();
+                }
+              },
+        onPanUpdate: tool == CoverTool.select || tool == CoverTool.polygon
+            ? null
+            : (d) {
+                final p = _clampTo(d.localPosition, w, h);
+                switch (tool) {
+                  case CoverTool.brush || CoverTool.eraser:
+                    if (c.coverStroke.isEmpty || (c.coverStroke.last - p).distance > c.effectiveCoverBrush * 0.2) {
+                      c.coverStroke.add(p);
+                      c.refresh();
+                    }
+                  case CoverTool.rect || CoverTool.ellipse:
+                    final a = _coverDragStart;
+                    if (a != null) c.dragDraft(a, p);
+                  case CoverTool.freehand:
+                    if ((drawing.last - p).distance > 2 / _scale) {
+                      drawing.add(p);
+                      c.freehandDraft(drawing);
+                    }
+                  default:
+                    break;
+                }
+              },
+        onPanEnd: tool == CoverTool.select || tool == CoverTool.polygon
+            ? null
+            : (_) {
+                if (tool == CoverTool.brush || tool == CoverTool.eraser) c.commitCoverStroke();
+                _coverDragStart = null;
+              },
+        child: CustomPaint(painter: _CoverOutlinePainter(c.coverDraft, c.selectedCover, _scale, c.revision)),
+      ),
+    ));
+    // 2. The shape being drawn: drag inside to move it, corners to adjust.
+    final d = c.coverDraft;
+    if (d != null) {
+      final b = d.bounds;
+      if (d.shape != CoverShape.polygon || d.points.length >= 3) {
+        out.add(Positioned.fromRect(
+          rect: b,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onPanUpdate: (e) => c.moveDraft(e.delta),
+          ),
+        ));
+      }
+      if (d.shape == CoverShape.rect || d.shape == CoverShape.ellipse) {
+        for (final corner in [b.topLeft, b.topRight, b.bottomLeft, b.bottomRight]) {
+          out.add(_handle(corner, (delta) {
+            final r = c.coverDraft!.bounds;
+            final nr = Rect.fromLTRB(
+              corner == r.topLeft || corner == r.bottomLeft ? r.left + delta.dx : r.left,
+              corner == r.topLeft || corner == r.topRight ? r.top + delta.dy : r.top,
+              corner == r.topRight || corner == r.bottomRight ? r.right + delta.dx : r.right,
+              corner == r.bottomLeft || corner == r.bottomRight ? r.bottom + delta.dy : r.bottom,
+            );
+            c.coverDraft!.points = [nr.topLeft, nr.bottomRight];
+            c.refresh();
+          }));
+        }
+      } else if (d.shape == CoverShape.polygon && d.points.length <= 40) {
+        for (int i = 0; i < d.points.length; i++) {
+          out.add(_handle(d.points[i], (delta) => c.moveDraftPoint(i, delta)));
+        }
+      }
+    }
+    // 3. The selected cover: move and resize.
+    final sel = c.selectedCover;
+    if (sel != null && tool == CoverTool.select) {
+      final b = sel.bounds;
+      out.add(Positioned.fromRect(
+        rect: b,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (_) => c.checkpoint(),
+          onPanUpdate: (e) => c.moveSelectedCover(e.delta),
+          onPanEnd: (_) => c.endCoverEdit(),
+        ),
+      ));
+      for (final corner in [b.topLeft, b.topRight, b.bottomLeft, b.bottomRight]) {
+        out.add(_handle(corner, (delta) {
+          final r = c.selectedCover!.bounds;
+          final left = corner.dx <= r.center.dx, top = corner.dy <= r.center.dy;
+          c.resizeSelectedCover(Rect.fromLTRB(
+            left ? r.left + delta.dx : r.left,
+            top ? r.top + delta.dy : r.top,
+            left ? r.right : r.right + delta.dx,
+            top ? r.bottom : r.bottom + delta.dy,
+          ));
+        }, onStart: c.checkpoint, onEnd: c.endCoverEdit));
+      }
+    }
+    return out;
+  }
+
+  Widget _handle(Offset at, void Function(Offset delta) onMove, {VoidCallback? onStart, VoidCallback? onEnd}) {
+    final s = _hs * 1.2;
+    return Positioned(
+      left: at.dx - s / 2,
+      top: at.dy - s / 2,
+      width: s,
+      height: s,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanStart: onStart == null ? null : (_) => onStart(),
+        onPanUpdate: (e) => onMove(e.delta),
+        onPanEnd: onEnd == null ? null : (_) => onEnd(),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.accent, width: 2.5 / _scale),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _brushLayer(EditorController c, double w, double h) {
@@ -649,3 +836,134 @@ Future<PolyAction?> showPolygonActions(BuildContext context) => showModalBottomS
         ]),
       ),
     );
+
+
+/// Draws the white cover layer exactly like the export (covers in order in
+/// their own layer; erasers remove what is below them in that layer).
+class CoversPainter extends CustomPainter {
+  final List<CoverOp> covers;
+  final CoverOp? draft;
+  final List<Offset> stroke;
+  final bool strokeErase;
+  final double strokeRadius, strokeOpacity;
+  final int revision;
+  CoversPainter(this.covers,
+      {this.draft,
+      this.stroke = const [],
+      this.strokeErase = false,
+      this.strokeRadius = 10,
+      this.strokeOpacity = 1,
+      this.revision = 0});
+
+  static void paintOp(Canvas canvas, CoverOp c) {
+    final paint = Paint()..isAntiAlias = true;
+    if (c.erase) {
+      paint
+        ..blendMode = BlendMode.dstOut
+        ..color = const Color(0xFF000000);
+    } else {
+      paint.color = Color(c.color).withValues(alpha: c.opacity.clamp(0.0, 1.0));
+    }
+    switch (c.shape) {
+      case CoverShape.brush:
+        if (c.points.length == 1) {
+          canvas.drawCircle(c.points.first, c.radius, paint);
+          return;
+        }
+        final path = Path()..moveTo(c.points.first.dx, c.points.first.dy);
+        for (final p in c.points.skip(1)) {
+          path.lineTo(p.dx, p.dy);
+        }
+        canvas.drawPath(
+            path,
+            paint
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = c.radius * 2
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round);
+      case CoverShape.rect:
+        if (c.points.length < 2) return;
+        canvas.drawRect(Rect.fromPoints(c.points[0], c.points[1]), paint);
+      case CoverShape.ellipse:
+        if (c.points.length < 2) return;
+        canvas.drawOval(Rect.fromPoints(c.points[0], c.points[1]), paint);
+      case CoverShape.polygon:
+        if (c.points.length < 3) return;
+        final path = Path()..addPolygon(c.points, true);
+        canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.saveLayer(Offset.zero & size, Paint());
+    for (final c in covers) {
+      paintOp(canvas, c);
+    }
+    if (stroke.isNotEmpty) {
+      paintOp(
+          canvas,
+          CoverOp(
+              shape: CoverShape.brush,
+              points: stroke,
+              radius: strokeRadius,
+              erase: strokeErase,
+              opacity: strokeErase ? 1 : strokeOpacity));
+    }
+    final d = draft;
+    if (d != null) paintOp(canvas, d);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(CoversPainter old) => true;
+}
+
+/// Dashed outline of the shape being drawn and frame of the selected cover.
+class _CoverOutlinePainter extends CustomPainter {
+  final CoverOp? draft, selected;
+  final double scale;
+  final int revision;
+  _CoverOutlinePainter(this.draft, this.selected, this.scale, this.revision);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = AppColors.accent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2 / scale;
+    final d = draft;
+    if (d != null) {
+      final path = Path();
+      switch (d.shape) {
+        case CoverShape.rect:
+          if (d.points.length > 1) path.addRect(Rect.fromPoints(d.points[0], d.points[1]));
+        case CoverShape.ellipse:
+          if (d.points.length > 1) path.addOval(Rect.fromPoints(d.points[0], d.points[1]));
+        case CoverShape.polygon:
+          if (d.points.length > 1) path.addPolygon(d.points, d.points.length > 2);
+        case CoverShape.brush:
+          break;
+      }
+      _dashed(canvas, path, line);
+      for (final p in d.shape == CoverShape.polygon && d.points.length < 3 ? d.points : const <Offset>[]) {
+        canvas.drawCircle(p, 4 / scale, Paint()..color = AppColors.accent);
+      }
+    }
+    final s = selected;
+    if (s != null) _dashed(canvas, Path()..addRect(s.bounds), line..color = AppColors.accent2);
+  }
+
+  void _dashed(Canvas canvas, Path path, Paint p) {
+    final dash = 8 / scale, gap = 5 / scale;
+    for (final m in path.computeMetrics()) {
+      double t = 0;
+      while (t < m.length) {
+        canvas.drawPath(m.extractPath(t, math.min(m.length, t + dash)), p);
+        t += dash + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CoverOutlinePainter old) => true;
+}

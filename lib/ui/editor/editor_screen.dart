@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -79,6 +80,7 @@ class _EditorScreenState extends State<EditorScreen> {
           EditorMode.translate => h * 0.46,
           EditorMode.letter => c.selected != null ? h * 0.40 : h * 0.26,
           EditorMode.clean || EditorMode.ai => h * 0.40,
+          EditorMode.cover => h * 0.34,
           _ => h * 0.30,
         };
         return PopScope(
@@ -150,6 +152,8 @@ class _EditorScreenState extends State<EditorScreen> {
         return _ExportPanel(c: c);
       case EditorMode.compare:
         return _ComparePanel(c: c);
+      case EditorMode.cover:
+        return _CoverPanel(c: c);
     }
   }
 }
@@ -253,15 +257,38 @@ class _TopBar extends StatelessWidget {
             tooltip: context.tr('redo'),
             onPressed: c.canRedo && idle ? c.redo : null),
         ToolButton(
-          icon: Icons.compare_rounded,
-          tooltip: context.tr('mode_compare'),
-          active: c.mode == EditorMode.compare,
-          onPressed: idle ? c.toggleCompare : null,
+          icon: c.preview ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+          tooltip: context.tr('preview'),
+          active: c.preview,
+          onPressed: c.togglePreview,
         ),
-        ToolButton(
-          icon: Icons.layers_outlined,
-          tooltip: context.tr('layers'),
-          onPressed: idle ? () => showLayersSheet(context, c) : null,
+        PopupMenuButton<String>(
+          tooltip: context.tr('more'),
+          icon: const Icon(Icons.more_vert_rounded),
+          enabled: idle,
+          onSelected: (v) async {
+            switch (v) {
+              case 'save':
+                await c.processor.store.saveNow(c.project);
+                if (context.mounted) showMessage(context, context.tr('saved'));
+              case 'compare':
+                c.toggleCompare();
+              case 'layers':
+                await showLayersSheet(context, c);
+            }
+          },
+          itemBuilder: (ctx) => [
+            PopupMenuItem(
+                value: 'save',
+                child: ListTile(leading: const Icon(Icons.save_rounded), title: Text(context.tr('save')))),
+            PopupMenuItem(
+                value: 'compare',
+                child: ListTile(
+                    leading: const Icon(Icons.compare_rounded), title: Text(context.tr('mode_compare')))),
+            PopupMenuItem(
+                value: 'layers',
+                child: ListTile(leading: const Icon(Icons.layers_outlined), title: Text(context.tr('layers')))),
+          ],
         ),
       ]),
     );
@@ -365,6 +392,7 @@ class _Dock extends StatelessWidget {
       (EditorMode.translate, Icons.translate_rounded),
       (EditorMode.clean, Icons.cleaning_services_rounded),
       (EditorMode.letter, Icons.text_fields_rounded),
+      (EditorMode.cover, Icons.format_paint_rounded),
       (EditorMode.ai, Icons.auto_awesome_rounded),
       (EditorMode.export, Icons.ios_share_rounded),
     ];
@@ -1472,7 +1500,33 @@ class _LetterPanelState extends State<_LetterPanel> {
               c.refresh();
             },
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
+          // Text tools: A− A+ AUTO FIT, line spacing, versions.
+          SizedBox(
+            height: 64,
+            child: ListView(scrollDirection: Axis.horizontal, children: [
+              for (final (icon, key, onTap) in <(IconData, String, VoidCallback)>[
+                (Icons.text_decrease_rounded, 'fontSmaller', () => c.stepFont(r, 1 / 1.1)),
+                (Icons.text_increase_rounded, 'fontBigger', () => c.stepFont(r, 1.1)),
+                (
+                  Icons.fit_screen_rounded,
+                  'autoFitBtn',
+                  () => c.guard(() async {
+                        final ok = await c.autoFit(r, context.tr('fitting'));
+                        if (context.mounted) {
+                          showMessage(context, context.tr(ok ? 'fitOk' : 'fitStillTooLong'), error: !ok);
+                        }
+                      })
+                ),
+                (Icons.format_line_spacing_rounded, 'spacingLess', () => c.stepSpacing(r, -0.1)),
+                (Icons.expand_rounded, 'spacingMore', () => c.stepSpacing(r, 0.1)),
+                if (r.alternatives.isNotEmpty)
+                  (Icons.compare_arrows_rounded, 'versions', () => showVersionsSheet(context, c, r)),
+              ])
+                SizedBox(width: 74, child: _MiniTool(icon: icon, label: context.tr(key), onTap: onTap)),
+            ]),
+          ),
+          const SizedBox(height: 6),
           TextField(
             controller: _text,
             textDirection: TextDirection.rtl,
@@ -1517,11 +1571,11 @@ class _LetterPanelState extends State<_LetterPanel> {
                 ),
               ),
               TextButton(
-                onPressed: () {
-                  final ok = c.recalcFit(r);
-                  showMessage(context, context.tr(ok ? 'fitOk' : 'fitStillTooLong'), error: !ok);
-                },
-                child: Text(context.tr('recalcFit')),
+                onPressed: () => c.guard(() async {
+                  final ok = await c.autoFit(r, context.tr('fitting'));
+                  if (context.mounted) showMessage(context, context.tr(ok ? 'fitOk' : 'fitStillTooLong'), error: !ok);
+                }),
+                child: Text(context.tr('autoFitBtn')),
               ),
             ]),
           ),
@@ -1936,4 +1990,189 @@ Future<void> showAlternativesSheet(BuildContext context, EditorController c, Tex
   await run(() async {
     await c.cleanWith(context.tr('cleaningBubble'), r, chosen);
   });
+}
+
+
+// ---------------------------------------------------------------------------
+// White Cover
+
+class _CoverPanel extends StatelessWidget {
+  final EditorController c;
+  const _CoverPanel({required this.c});
+
+  @override
+  Widget build(BuildContext context) {
+    final tools = [
+      (CoverTool.brush, Icons.brush_rounded, 'cover_brush'),
+      (CoverTool.eraser, Icons.auto_fix_off_rounded, 'cover_eraser'),
+      (CoverTool.rect, Icons.crop_square_rounded, 'cover_rect'),
+      (CoverTool.ellipse, Icons.circle_outlined, 'cover_ellipse'),
+      (CoverTool.freehand, Icons.gesture_rounded, 'cover_freehand'),
+      (CoverTool.polygon, Icons.polyline_rounded, 'cover_polygon'),
+      (CoverTool.select, Icons.open_with_rounded, 'cover_select'),
+    ];
+    final t = c.coverTool;
+    final draft = c.coverDraft;
+    final sel = c.selectedCover;
+    final maxBrush = math.max(40.0, (c.page.width + c.page.height) / 2 * 0.08);
+    return Glass(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          SectionHeader(context.tr('whiteCover'), icon: Icons.format_paint_rounded),
+          SizedBox(
+            height: 64,
+            child: ListView(scrollDirection: Axis.horizontal, children: [
+              for (final (tool, icon, key) in tools)
+                SizedBox(
+                  width: 72,
+                  child: _MiniTool(
+                    icon: icon,
+                    label: context.tr(key),
+                    active: t == tool,
+                    onTap: () => c.setCoverTool(tool),
+                  ),
+                ),
+            ]),
+          ),
+          const SizedBox(height: 4),
+          Text(context.tr('coverHint_${t.name}'), style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+          if (t == CoverTool.brush || t == CoverTool.eraser)
+            Row(children: [
+              Text(context.tr('brushSize')),
+              Expanded(
+                child: Slider(
+                  min: 2,
+                  max: maxBrush,
+                  value: c.effectiveCoverBrush.clamp(2.0, maxBrush),
+                  label: c.effectiveCoverBrush.toStringAsFixed(0),
+                  onChanged: (v) {
+                    c.coverBrush = v;
+                    c.refresh();
+                  },
+                ),
+              ),
+            ]),
+          if (t != CoverTool.eraser)
+            Row(children: [
+              Text(context.tr('opacity')),
+              Expanded(
+                child: Slider(
+                  min: 0.1,
+                  max: 1,
+                  value: (sel?.opacity ?? c.coverOpacity).clamp(0.1, 1.0),
+                  label: '${((sel?.opacity ?? c.coverOpacity) * 100).round()}%',
+                  onChangeStart: sel == null ? null : (_) => c.checkpoint(),
+                  onChanged: (v) => c.setSelectedCoverOpacity(v, record: false),
+                ),
+              ),
+            ]),
+          if (draft != null) ...[
+            const SizedBox(height: 4),
+            Row(children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () {
+                    if (!c.applyCoverDraft()) showMessage(context, context.tr('coverTooSmall'), error: true);
+                  },
+                  icon: const Icon(Icons.check_rounded),
+                  label: Text(context.tr('applyWhiteCover'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+              ),
+              const SizedBox(width: 6),
+              OutlinedButton(onPressed: c.cancelCoverDraft, child: Text(context.tr('cancel'))),
+            ]),
+          ],
+          if (t == CoverTool.select && sel != null) ...[
+            const SizedBox(height: 4),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: c.deleteSelectedCover,
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  label: Text(context.tr('deleteCover')),
+                ),
+              ),
+            ]),
+          ],
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(
+              child: Text(context.tr('coverCount').replaceAll('{n}', '${c.page.covers.where((x) => !x.erase).length}'),
+                  style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+            ),
+            TextButton.icon(
+              onPressed: c.page.covers.isEmpty
+                  ? null
+                  : () async {
+                      final ok = await confirm(context, title: context.tr('removeAllCovers'), body: context.tr('removeAllCoversHint'));
+                      if (ok) c.clearCovers();
+                    },
+              icon: const Icon(Icons.history_rounded, size: 18),
+              label: Text(context.tr('removeAllCovers')),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+
+/// Compare the translation with its other versions (earlier ones and the
+/// AI's shorter ones) — with whether each fits — and choose one.
+Future<void> showVersionsSheet(BuildContext context, EditorController c, TextRegion r) {
+  final versions = [r.translation, ...r.alternatives.where((a) => a != r.translation)];
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SectionHeader(context.tr('versions'), icon: Icons.compare_arrows_rounded),
+          if (r.sourceText.isNotEmpty)
+            Text(r.sourceText, style: TextStyle(color: AppColors.textDim, fontSize: 12.5)),
+          const SizedBox(height: 8),
+          Flexible(
+            child: ListView(shrinkWrap: true, children: [
+              for (final v in versions)
+                Builder(builder: (_) {
+                  final test = r.copy()
+                    ..translation = v
+                    ..style.autoFit = true;
+                  final lay = layoutOf(test);
+                  final note = r.altNotes[v];
+                  final current = v == r.translation;
+                  return Card(
+                    color: current ? AppColors.accent.withValues(alpha: 0.12) : null,
+                    child: ListTile(
+                      title: Text(v, textDirection: TextDirection.rtl, textAlign: TextAlign.right),
+                      subtitle: Text(
+                        [
+                          if (current) context.tr('currentVersion'),
+                          '${v.length} ${context.tr('chars')}',
+                          lay.fits
+                              ? '${context.tr('textFits')} • ${lay.fontSize.toStringAsFixed(0)} px'
+                              : context.tr('textDoesNotFit'),
+                          if (note != null) note.isEmpty ? context.tr('keepsMeaning') : '${context.tr('loses')}: ${note == '-' ? '…' : note}',
+                        ].join(' • '),
+                        style: TextStyle(
+                            fontSize: 12, color: lay.fits ? AppColors.textDim : AppColors.danger),
+                      ),
+                      onTap: current
+                          ? null
+                          : () {
+                              c.chooseTranslation(r, v);
+                              Navigator.pop(ctx);
+                            },
+                    ),
+                  );
+                }),
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  );
 }
