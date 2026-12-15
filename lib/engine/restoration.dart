@@ -70,11 +70,15 @@ RestoreStats restoreMasked(Raster ras, InkMask mask, {RestoreStats? stats, Avoid
     // A line crossing the hole (character outline) shows up as a few very
     // different edge pixels: then patches are needed to continue it.
     final smoothEdge = _edgeSmooth(ras, unknown, pix) >= 0.93;
-    var method = ring.flat
-        ? RestoreMethod.flat
-        : ring.planeOk || smoothEdge
-            ? RestoreMethod.gradient
-            : RestoreMethod.texture;
+    // What touches the hole decides first: a calm edge is continued
+    // seamlessly (exact for flat colours and gradients alike).
+    var method = smoothEdge
+        ? RestoreMethod.gradient
+        : ring.flat
+            ? RestoreMethod.flat
+            : ring.planeOk
+                ? RestoreMethod.gradient
+                : RestoreMethod.texture;
     _apply(ras, unknown, pix, box, ring, method, 4, 1.0);
     var q = _assess(ras, unknown, pix, box, ring);
     // A hole bordered by one calm colour is rebuilt smoothly; detail further

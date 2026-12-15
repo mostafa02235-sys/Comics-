@@ -84,7 +84,8 @@ void main() {
     final stats = RestoreStats();
     cleanRegion(page, const CleanTarget(textBox, Rect.fromLTWH(20, 20, 320, 180), true), stats: stats);
     expect(mae(page, bg, textBox), lessThan(0.5));
-    expect(stats.flat, greaterThan(0));
+    expect(stats.flat + stats.gradient, greaterThan(0));
+    expect(stats.texture, 0);
     expect(stats.defects, isEmpty);
   });
 

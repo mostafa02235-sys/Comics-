@@ -221,7 +221,7 @@ RegionCheck verifyRegion(Raster orig, Raster out, TextMask tm, Rect area) {
   }
   final edgeMean = edgeN == 0 ? 0.0 : edge / edgeN;
   final baseMean = baseN == 0 ? 0.0 : base / baseN;
-  final seam = edgeMean < 6 ? 1.0 : edgeMean / math.max(3.0, baseMean);
+  final seam = edgeMean < 3 ? 1.0 : edgeMean / math.max(2.0, baseMean);
   final ringDetail = ringN == 0 ? 0.0 : lapRing / ringN;
   final inDetail = maskN == 0 ? 0.0 : lapIn / maskN;
   return RegionCheck(
@@ -339,6 +339,12 @@ RegionResult cleanTargetSmart(Raster ras, Raster orig, CleanTarget t, RestoreSta
     // Outline, tail and everything else stay untouched.
     m = flatBalloonMask(orig, tm, b);
     fillMask(ras, m, b.r, b.g, b.b);
+  } else if (kind == RegionKind.shadedBubble && b != null) {
+    // Shaded balloon: inside the letter boxes and the interior there is
+    // only shading and lettering, so all of it is rebuilt as one smooth
+    // continuation of the shading around it (no faint letter ghosts).
+    m = shadedBalloonMask(tm, b);
+    restoreMasked(ras, m, stats: stats, avoid: avoid);
   } else {
     // Over artwork: also take the faint fringe around the letters (dark
     // anti-aliasing of outlined lettering), inside the letter boxes only.
@@ -387,6 +393,20 @@ InkMask withFringe(Raster orig, TextMask tm) {
     cur = next;
   }
   return cur;
+}
+
+InkMask shadedBalloonMask(TextMask tm, BubbleInterior b) {
+  final l = tm.letters;
+  final out = InkMask(l.x0, l.y0, l.w, l.h);
+  final bi = b.mask;
+  for (int k = 0; k < l.m.length; k++) {
+    if (l.m[k] == 0 && tm.mask.m[k] == 0) continue;
+    final x = k % l.w + l.x0, y = k ~/ l.w + l.y0;
+    final mx = x - bi.x0, my = y - bi.y0;
+    if (mx < 0 || my < 0 || mx >= bi.w || my >= bi.h || bi.m[my * bi.w + mx] == 0) continue;
+    out.m[k] = 1;
+  }
+  return out;
 }
 
 InkMask flatBalloonMask(Raster orig, TextMask tm, BubbleInterior b) {
