@@ -7,6 +7,7 @@ import '../models/models.dart' show CleanMethod, RegionType;
 import 'raster.dart';
 import 'restoration.dart';
 import 'smart_clean.dart';
+import 'text_mask.dart' show buildTextMask;
 
 /// Region to clean, in original image pixels.
 class CleanTarget {
@@ -627,4 +628,94 @@ int sampleColor(String path, Offset p) {
   final y = p.dy.floor().clamp(0, ras.height - 1);
   final i = (y * ras.width + x) * 4;
   return 0xFF000000 | (ras.px[i] << 16) | (ras.px[i + 1] << 8) | ras.px[i + 2];
+}
+
+// ---------------------------------------------------------------------------
+// Manual polygon selection
+
+enum PolyAction { removeText, rebuild, whiteFill, restoreOriginal }
+
+class PolygonArgs {
+  final String basePath, originalPath, outPath;
+  final List<Offset> points;
+  final PolyAction action;
+  const PolygonArgs(this.basePath, this.originalPath, this.outPath, this.points, this.action);
+}
+
+/// Pixels inside a polygon (even-odd rule), as a mask over its bounds.
+InkMask polygonMask(List<Offset> pts, int w, int h) {
+  var minX = double.infinity, minY = double.infinity, maxX = -double.infinity, maxY = -double.infinity;
+  for (final p in pts) {
+    minX = math.min(minX, p.dx);
+    minY = math.min(minY, p.dy);
+    maxX = math.max(maxX, p.dx);
+    maxY = math.max(maxY, p.dy);
+  }
+  final x0 = math.max(0, minX.floor()), y0 = math.max(0, minY.floor());
+  final x1 = math.min(w, maxX.ceil() + 1), y1 = math.min(h, maxY.ceil() + 1);
+  final m = InkMask(x0, y0, math.max(1, x1 - x0), math.max(1, y1 - y0));
+  for (int y = y0; y < y1; y++) {
+    final cy = y + 0.5;
+    final xs = <double>[];
+    for (int i = 0; i < pts.length; i++) {
+      final a = pts[i], b = pts[(i + 1) % pts.length];
+      if ((a.dy <= cy && b.dy > cy) || (b.dy <= cy && a.dy > cy)) {
+        xs.add(a.dx + (cy - a.dy) / (b.dy - a.dy) * (b.dx - a.dx));
+      }
+    }
+    xs.sort();
+    for (int k = 0; k + 1 < xs.length; k += 2) {
+      for (int x = math.max(x0, (xs[k] - 0.5).ceil()); x < math.min(x1, (xs[k + 1] - 0.5).ceil() + 1); x++) {
+        if (x + 0.5 >= xs[k] && x + 0.5 <= xs[k + 1]) m.m[(y - y0) * m.w + x - x0] = 1;
+      }
+    }
+  }
+  return m;
+}
+
+/// Applies a polygon action as a new image. Returns the changed pixels.
+int runPolygon(PolygonArgs a) {
+  final ras = Raster.decodeFile(a.basePath);
+  final orig = Raster.decodeFile(a.originalPath);
+  if (a.points.length < 3) {
+    File(a.outPath).writeAsBytesSync(ras.encodePng());
+    return 0;
+  }
+  final poly = polygonMask(a.points, ras.width, ras.height);
+  var m = poly;
+  switch (a.action) {
+    case PolyAction.restoreOriginal:
+      for (int k = 0; k < m.m.length; k++) {
+        if (m.m[k] == 0) continue;
+        final i = ((k ~/ m.w + m.y0) * ras.width + k % m.w + m.x0) * 4;
+        ras.px.setRange(i, i + 4, orig.px, i);
+      }
+    case PolyAction.whiteFill:
+      fillMask(ras, m, 255, 255, 255);
+    case PolyAction.rebuild:
+      restoreMasked(ras, m);
+    case PolyAction.removeText:
+      // Only the lettering inside the selection (precise mask), rebuilt
+      // from the surroundings; the rest of the selection is untouched.
+      final box = Rect.fromLTWH(m.x0.toDouble(), m.y0.toDouble(), m.w.toDouble(), m.h.toDouble());
+      final tm = buildTextMask(orig, [box], within: poly);
+      if (tm == null || tm.pixels == 0) {
+        m = InkMask(0, 0, 1, 1);
+        break;
+      }
+      final restore = withFringe(orig, tm);
+      for (int k = 0; k < restore.m.length; k++) {
+        if (restore.m[k] == 0) continue;
+        final gx = k % restore.w + restore.x0 - poly.x0, gy = k ~/ restore.w + restore.y0 - poly.y0;
+        if (gx < 0 || gy < 0 || gx >= poly.w || gy >= poly.h || poly.m[gy * poly.w + gx] == 0) restore.m[k] = 0;
+      }
+      m = restore;
+      restoreMasked(ras, m);
+  }
+  File(a.outPath).writeAsBytesSync(ras.encodePng());
+  int n = 0;
+  for (final v in m.m) {
+    if (v != 0) n++;
+  }
+  return n;
 }

@@ -25,6 +25,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _key;
   late final TextEditingController _notes;
   late final TextEditingController _restoreKey;
+  late final TextEditingController _iopaintUrl;
   bool _showKey = false;
 
   @override
@@ -36,6 +37,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _key = TextEditingController(text: s.apiKey ?? '');
     _notes = TextEditingController(text: s.translatorNotes);
     _restoreKey = TextEditingController(text: s.restoreKey ?? '');
+    _iopaintUrl = TextEditingController(text: s.iopaintUrl);
     _checkModel();
   }
 
@@ -46,6 +48,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _key.dispose();
     _notes.dispose();
     _restoreKey.dispose();
+    _iopaintUrl.dispose();
     super.dispose();
   }
 
@@ -459,6 +462,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: const Icon(Icons.phone_android_rounded, size: 18),
                     label: Text(context.tr('restoreOnDevice'))),
                 ButtonSegment(
+                    value: RestoreEngine.iopaint,
+                    icon: const Icon(Icons.dns_outlined, size: 18),
+                    label: Text(context.tr('restoreIoPaint'))),
+                ButtonSegment(
                     value: RestoreEngine.stability,
                     icon: const Icon(Icons.cloud_outlined, size: 18),
                     label: Text(context.tr('restoreStability'))),
@@ -466,6 +473,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
               selected: {s.restoreEngine},
               onSelectionChanged: (v) => s.update((s) => s.restoreEngine = v.first),
             ),
+            if (s.restoreEngine == RestoreEngine.iopaint) ...[
+              const SizedBox(height: 10),
+              Text(context.tr('restoreIoPaintHint'),
+                  style: TextStyle(color: AppColors.textDim, fontSize: 12, height: 1.45)),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _iopaintUrl,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  labelText: context.tr('restoreIoPaintUrl'),
+                  hintText: 'http://192.168.1.10:8080',
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.save_outlined),
+                    tooltip: context.tr('save'),
+                    onPressed: () {
+                      s.update((s) => s.iopaintUrl = _iopaintUrl.text.trim());
+                      showMessage(context, context.tr('saved'));
+                    },
+                  ),
+                ),
+                onSubmitted: (v) => s.update((s) => s.iopaintUrl = v.trim()),
+              ),
+            ],
             if (s.restoreEngine == RestoreEngine.stability) ...[
               const SizedBox(height: 10),
               Text(context.tr('restoreStabilityHint'),
@@ -495,7 +525,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _feature(context, Icons.lock_rounded, AppColors.accent2, 'featPrivacy'),
           ]),
           Center(
-            child: Text('COMICS STUDIO 4.0.0',
+            child: Text('COMICS STUDIO 6.0.0',
                 style: TextStyle(color: AppColors.textDim.withValues(alpha: 0.6), fontSize: 12)),
           ),
         ],

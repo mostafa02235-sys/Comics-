@@ -397,6 +397,8 @@ class PageProcessor {
       if (r == null) continue;
       r.cleanStatus = res.status;
       r.cleanConfidence = res.confidence;
+      if (res.kind != null) r.cleanKind = res.kind!.name;
+      r.cleanIssues = List.of(res.issues);
     }
   }
 
@@ -566,6 +568,20 @@ class PageProcessor {
     if (!absPath.startsWith(root)) return;
     _pushVersion(page, absPath.substring(root.length + 1));
     store.touch(p);
+  }
+
+  /// Applies a polygon selection action as a new version.
+  Future<int> applyPolygon(Project p, ComicPage page, List<Offset> points, PolyAction action) async {
+    final rel = _newVersionPath(page);
+    final out = store.abs(p, rel);
+    final base = displayPath(p, page);
+    final orig = originalPath(p, page);
+    await File(out).parent.create(recursive: true);
+    final n = await Isolate.run(() => runPolygon(PolygonArgs(base, orig, out, points, action)));
+    _pushVersion(page, rel);
+    if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
+    store.touch(p);
+    return n;
   }
 
   /// Applies manual erase / paint / restore strokes as a new version.

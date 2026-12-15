@@ -1,7 +1,7 @@
 name: comics_studio
 description: "COMICS STUDIO – AI-powered comic & manga translation from English to Arabic."
 publish_to: 'none'
-version: 5.0.0+5
+version: 6.0.0+6
 
 environment:
   sdk: '>=3.9.0 <4.0.0'

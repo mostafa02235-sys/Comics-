@@ -54,6 +54,23 @@ jobs:
       - name: Run tests
         run: flutter test
 
+      - name: Text removal benchmark report
+        if: always()
+        run: |
+          if [ -f build/removal_report.md ]; then
+            echo "## Text removal benchmark" >> "$GITHUB_STEP_SUMMARY"
+            cat build/removal_report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload benchmark images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: removal-benchmark
+          path: |
+            build/removal_report.md
+            build/removal/
+          if-no-files-found: ignore
+
       - name: Prepare release signing (from GitHub Secrets)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

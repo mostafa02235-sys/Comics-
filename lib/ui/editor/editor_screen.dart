@@ -893,6 +893,7 @@ class _CleanPanel extends StatelessWidget {
         final left = rep.defects.length - rep.aiRestored;
         if (left > 0) msg += ' • ${context.tr('checkAreasN').replaceAll('{n}', '$left')}';
         if (rep.whiteFilled > 0) msg += ' • ${context.tr('whiteFilledN').replaceAll('{n}', '${rep.whiteFilled}')}';
+        if (rep.review > 0) msg += '\n${context.tr('reviewN').replaceAll('{n}', '${rep.review}')}';
         final unsure = rep.offered + rep.needsBubble;
         if (unsure > 0) msg += '\n${context.tr('unsureN').replaceAll('{n}', '$unsure')}';
         if (rep.aiError != null) msg += '\n${context.tr('aiRestoreFailed')}: ${rep.aiError}';
@@ -999,6 +1000,59 @@ class _CleanPanel extends StatelessWidget {
                             body: context.tr('revertOriginalBody'),
                             action: context.tr('restore'));
                         if (ok) c.revertToOriginal();
+                      },
+              ),
+            ),
+          ]),
+          Row(children: [
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.gesture_rounded,
+                label: context.tr('selectionTool'),
+                active: c.lasso,
+                onTap: () {
+                  c.lasso = !c.lasso;
+                  c.lassoPts.clear();
+                  c.drawEnabled = false;
+                  c.eyedropper = false;
+                  c.pickingBubble = false;
+                  c.refresh();
+                  if (c.lasso) showMessage(context, context.tr('selectionHint'));
+                },
+              ),
+            ),
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.brush_rounded,
+                label: context.tr('whiteBrush'),
+                active: c.drawEnabled && c.brushMode == BrushMode.paint && c.paintColor == 0xFFFFFFFF,
+                onTap: () {
+                  final on = !(c.drawEnabled && c.brushMode == BrushMode.paint && c.paintColor == 0xFFFFFFFF);
+                  c.brushMode = BrushMode.paint;
+                  c.paintColor = 0xFFFFFFFF;
+                  c.drawEnabled = on;
+                  c.lasso = false;
+                  c.eyedropper = false;
+                  c.refresh();
+                },
+              ),
+            ),
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.compare_rounded,
+                label: context.tr('beforeAfter'),
+                onTap: c.page.cleanIndex < 0 ? null : () => c.setMode(EditorMode.compare),
+              ),
+            ),
+            Expanded(
+              child: _MiniTool(
+                icon: Icons.done_all_rounded,
+                label: context.tr('approveAll').replaceAll('{n}', '${c.pendingReview}'),
+                onTap: c.pendingReview == 0
+                    ? null
+                    : () {
+                        final n = c.approveAllCleans();
+                        showMessage(context, context.tr('approvedN').replaceAll('{n}', '$n'));
                       },
               ),
             ),
@@ -1735,6 +1789,36 @@ class _BubbleClean extends StatelessWidget {
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
           ),
         ]),
+        if (r.cleanKind != null || r.cleanIssues.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+                [
+                  if (r.cleanKind != null) context.tr('kind_${r.cleanKind}'),
+                  ...r.cleanIssues.map((i) => context.tr('issue_clean_${i.replaceAll(' ', '_').replaceAll('/', '')}')),
+                ].join(' • '),
+                style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+          ),
+        if (r.cleanStatus == CleanStatus.review) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: c.busy != null ? null : () => c.approveClean(r),
+                icon: const Icon(Icons.check_rounded, size: 18),
+                label: Text(context.tr('approve')),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: c.busy != null ? null : () => run(() => c.rejectClean(context.tr('restoring'), r)),
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: Text(context.tr('reject')),
+              ),
+            ),
+          ]),
+        ],
         const SizedBox(height: 8),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final (m, icon, key) in methods)

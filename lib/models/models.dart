@@ -142,6 +142,11 @@ class TextRegion {
   /// Confidence (0–1) of the last cleaning result.
   double? cleanConfidence;
 
+  /// What the engine found the lettering to be on (whiteBubble, colorBubble,
+  /// shadedBubble, overArt, sfx) and its notes from the last check.
+  String? cleanKind;
+  List<String> cleanIssues;
+
   /// Point inside the balloon chosen by the user (image coordinates).
   Offset? bubbleSeed;
 
@@ -173,6 +178,8 @@ class TextRegion {
     this.cleanMethod = CleanMethod.auto,
     this.cleanStatus = CleanStatus.none,
     this.cleanConfidence,
+    this.cleanKind,
+    List<String>? cleanIssues,
     this.bubbleSeed,
     List<Rect>? letterRects,
     this.qaScore,
@@ -181,6 +188,7 @@ class TextRegion {
         layoutRect = layoutRect ?? textRect,
         alternatives = alternatives ?? [],
         letterRects = letterRects ?? [],
+        cleanIssues = cleanIssues ?? [],
         qaNotes = qaNotes ?? [],
         style = style ?? LetterStyle();
 
@@ -204,6 +212,8 @@ class TextRegion {
         if (cleanMethod != CleanMethod.auto) 'cm': cleanMethod.name,
         if (cleanStatus != CleanStatus.none) 'cs': cleanStatus.name,
         if (cleanConfidence != null) 'cc': cleanConfidence,
+        if (cleanKind != null) 'ck': cleanKind,
+        if (cleanIssues.isNotEmpty) 'ci': cleanIssues,
         if (bubbleSeed != null) 'seed': [bubbleSeed!.dx, bubbleSeed!.dy],
         if (letterRects.isNotEmpty) 'lr': [for (final r in letterRects) rectToJson(r)],
         if (qaScore != null) 'qa': qaScore,
@@ -232,6 +242,8 @@ class TextRegion {
         cleanMethod: CleanMethod.values.firstWhere((e) => e.name == j['cm'], orElse: () => CleanMethod.auto),
         cleanStatus: CleanStatus.values.firstWhere((e) => e.name == j['cs'], orElse: () => CleanStatus.none),
         cleanConfidence: (j['cc'] as num?)?.toDouble(),
+        cleanKind: j['ck'] as String?,
+        cleanIssues: [for (final v in (j['ci'] as List? ?? const [])) '$v'],
         bubbleSeed: j['seed'] is List && (j['seed'] as List).length == 2
             ? Offset(((j['seed'] as List)[0] as num).toDouble(), ((j['seed'] as List)[1] as num).toDouble())
             : null,

@@ -182,3 +182,55 @@ Every rebuilt part is checked for **colour shift, blur (lost texture) and broken
 * **Verification after every region**: leftover lettering, failed restoration quality checks (blur / colour / broken outline), large erases over artwork, wrong flat fill on shaded balloons. Results under 60% confidence are **never applied**: the region goes back to the original and is marked amber (compare the options) or red (select the balloon).
 * **Non-destructive**: every region is cleaned from the original pixels; each version keeps a text-mask layer (`*_mask.png`); undo / redo, versions slider, restore original, before/after previews per balloon.
 * Editor: tap a box in the Clean tab → method chips, *Compare options* (original / AI restore / white fill side by side), *Select balloon* (tap inside it). Box colours: green cleaned, amber choose, red select balloon, grey kept.
+
+
+## v6 — Text removal engine rebuilt (investigation, fixes, measurements)
+
+### What was actually wrong (traced from the REMOVE TEXT button)
+
+`REMOVE TEXT` → `EditorController.removeText` → `PageProcessor.autoClean / cleanRegions` → `runAutoClean` (isolate) → per region `cleanRegion` / `restoreMasked`, followed by automatic "stray mark" repairs; the batch pipeline and AI Cleanup additionally ran `reclean` / `flatten` repairs. OCR: Google ML Kit on-device (line boxes only were used). Images are never resized for cleaning, versions are lossless PNG and keep the original size; coordinates are original-image pixels everywhere — except for one case below.
+
+Root causes found (several, not one):
+
+1. **Mask = "everything that differs from the colours around the text box".** Inside the OCR box that includes character line art, eyes, mouths, windows… — all of it was erased and rebuilt. *Characters lost parts.*
+2. **The box was the union of all line boxes** (+ padding): next to short lines it covered plain artwork.
+3. **Letters touching the box edge were dropped as "borders"**, big letters as "artwork blobs" → *text remained* (sound effects: 0 % removed).
+4. **Lettering colours that also exist in the art** (white letters over white dots) were never masked → half-removed letters.
+5. **Restoration copied patches from the remaining letters** (sources were only "not in the hole") and **blurred every rebuilt pixel** afterwards → *garbage letters, blur, artificial look*.
+6. **Automatic repairs after cleaning**: "stray marks" filled small drawings in the balloon's bounding box with balloon colour → *white areas where they should not be*; `reclean` re-erased regions the v5 engine had deliberately left untouched.
+7. **The v5 white-fill flood** treated any closed light area (a white shirt, the sky between lines) as a balloon interior.
+8. **Rotated phone photos (EXIF orientation)**: OCR and the screen applied the rotation, the pixel engine did not → boxes in the wrong place.
+9. **Verification used the same flawed model as the mask**, so it accepted the damage (v5: 62 % removed, 4 430 damaged pixels, "accepted").
+
+### The new pipeline (per region, `lib/engine/text_mask.dart`, `smart_clean.dart`)
+
+1. OCR now keeps **every letter's box** (ML Kit symbols on Android; word boxes otherwise).
+2. Balloon boundaries: coarse detection + a full-resolution check (`refineBalloons`) that also finds coloured and shaded balloons (gradient-following flood, closed outline required, must enclose the text).
+3. Classification: white / coloured / shaded balloon, text over artwork, sound effect.
+4. **Precise lettering mask**: only pixels inside letter boxes whose colour is a *lettering colour* (much more frequent inside the letter boxes than around them, compared over similar colours) plus their anti-aliased blends and halo, limited to the balloon interior when there is one (outlines and tails can't be touched).
+5. Method: flat balloon → the exact balloon colour on the lettering pixels; shaded balloon → seamless smooth rebuild; over artwork → harmonic fill where the letters border one calm colour, otherwise PatchMatch-style patch copying that never uses any lettering area as a source (no blur pass).
+6. **Verification** of every region: pixels changed outside the mask (must be 0), lettering left, unnatural colours, visible patch edges, blur relative to what the hole borders on.
+7. Result: **accepted** (≥ 85 %), **waiting for approval** (60–85 %, amber, Approve / Reject), or **rejected** — the original pixels are kept and other methods are offered. Rebuilt artwork (copied patches, AI models) is never accepted automatically.
+
+Modes per region: **Safe cleaning** (default), **AI restoration**, **White bubble fill** (`#FFFFFF` inside the detected interior only), **Keep original**. Manual tools: polygon selection (remove text inside / rebuild / fill white / restore original), eraser, restore brush, paint and white brush, tap-to-select balloon, undo / redo, versions, before/after slider with zoom, text-mask layer. The original file is never modified.
+
+### Real inpainting model (optional)
+
+*AI restoration* uses a dedicated inpainting model when one is set up in Settings → Image restoration:
+
+* **IOPaint** (free, open source, runs on your computer): `pip install iopaint`, `iopaint start --model=lama --host=0.0.0.0 --port=8080` (or `--model=manga` for manga pages), then enter `http://<computer-ip>:8080`. API: `POST /api/v1/inpaint` with base64 image + mask.
+* **Stability AI Erase** (paid, API key stored in the Android keystore via flutter_secure_storage — never in the APK or the repository).
+
+Only a crop around each region (with ~50–130 px context) and its precise mask are sent; the result is pasted on the lettering pixels only and goes through the same verification (failing results are dropped).
+
+### Measured (test/removal_benchmark_test.dart, 9 realistic pages with ground truth — `tool/make_fixtures.py`)
+
+| engine | lettering gone | matches clean art | art preserved | damaged artwork px | mask precision | time (9 pages) |
+|---|---|---|---|---|---|---|
+| v4 (before) | 79.0 % | 74.2 % | 99.7 % | **4 379** | 83.3 % | 0.8 s |
+| v6 (now) | 89.4 % | 86.3 % | **100.0 %** | **95** | **99.8 %** | 1.0 s |
+
+* Balloons (white, coloured, shaded, small, large, connected, close, cloud, jagged): 100 % removed, 0 damaged pixels, all accepted automatically.
+* Text over artwork: no more destroyed faces or garbage blocks. Calm areas are rebuilt almost perfectly (e.g. 48 dB on skin); rebuilt artwork waits for approval; a rebuild that would be visibly wrong (a big caption across a face's mouth and jaw) is rejected and the original kept — use AI restoration (IOPaint) or the polygon tool there.
+* Every automatically accepted region scores > 30 dB against the clean artwork (checked by the test).
+* The CI fails if the engine damages > 0.1 % of the artwork, if balloon text is left, if a poor result is auto-accepted, or if v6 is not at least 10× less damaging than v4. The report and result images are attached to every CI run.

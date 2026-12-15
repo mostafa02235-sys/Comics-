@@ -68,6 +68,25 @@ class EditorController extends ChangeNotifier {
   /// Waiting for the user to tap inside the selected region's balloon.
   bool pickingBubble = false;
 
+  /// Polygon (lasso) selection tool and the points drawn so far.
+  bool lasso = false;
+  final List<Offset> lassoPts = [];
+
+  Future<int> applyPolygon(String label, PolyAction action) async {
+    final pts = List.of(lassoPts);
+    lassoPts.clear();
+    if (pts.length < 3) {
+      notifyListeners();
+      return 0;
+    }
+    return _busy(label, () async {
+      checkpoint();
+      final n = await processor.applyPolygon(project, page, pts, action);
+      changed();
+      return n;
+    });
+  }
+
   /// Shows the text mask layer (pixels changed by the clean) in red.
   bool showMask = false;
   final List<Offset> currentStroke = [];
@@ -161,7 +180,11 @@ class EditorController extends ChangeNotifier {
     addingRegion = false;
     draftRect = null;
     eyedropper = false;
-    if (m != EditorMode.clean) drawEnabled = false;
+    if (m != EditorMode.clean) {
+      drawEnabled = false;
+      lasso = false;
+      lassoPts.clear();
+    }
     notifyListeners();
   }
 

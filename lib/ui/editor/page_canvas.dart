@@ -110,7 +110,7 @@ class _PageCanvasState extends State<PageCanvas> {
       final interactiveSelection = selected != null &&
           (c.mode == EditorMode.detect || c.mode == EditorMode.letter);
       final brushActive =
-          c.mode == EditorMode.clean && (c.drawEnabled || c.eyedropper || c.pickingBubble);
+          c.mode == EditorMode.clean && (c.drawEnabled || c.eyedropper || c.pickingBubble || c.lasso);
       final drawingRegion = c.mode == EditorMode.detect && c.addingRegion;
       final lockPan = brushActive || drawingRegion;
 
@@ -332,6 +332,41 @@ class _PageCanvasState extends State<PageCanvas> {
   }
 
   Widget _brushLayer(EditorController c, double w, double h) {
+    if (c.lasso) {
+      return Positioned.fill(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (d) {
+            c.lassoPts
+              ..clear()
+              ..add(d.localPosition);
+            c.refresh();
+          },
+          onPanUpdate: (d) {
+            final p = Offset(d.localPosition.dx.clamp(0, w), d.localPosition.dy.clamp(0, h));
+            if ((c.lassoPts.last - p).distance > 3 / _scale) {
+              c.lassoPts.add(p);
+              c.refresh();
+            }
+          },
+          onPanEnd: (_) => c.guard(() async {
+            if (c.lassoPts.length < 3) return;
+            final action = await showPolygonActions(context);
+            if (action == null) {
+              c.lassoPts.clear();
+              c.refresh();
+              return;
+            }
+            if (!context.mounted) return;
+            final n = await c.applyPolygon(context.tr('applyingSelection'), action);
+            if (context.mounted && action == PolyAction.removeText && n == 0) {
+              showMessage(context, context.tr('noTextInSelection'), error: true);
+            }
+          }),
+          child: CustomPaint(painter: _LassoPainter(List.of(c.lassoPts), _scale, c.revision)),
+        ),
+      );
+    }
     return Positioned.fill(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -566,3 +601,51 @@ Color cleanStatusColor(TextRegion r) => switch (r.cleanStatus) {
       CleanStatus.kept => const Color(0xFF9AA0A6),
       CleanStatus.none => regionColor(r.type),
     };
+
+
+class _LassoPainter extends CustomPainter {
+  final List<Offset> pts;
+  final double scale;
+  final int revision;
+  _LassoPainter(this.pts, this.scale, this.revision);
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (pts.length < 2) return;
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (final p in pts.skip(1)) {
+      path.lineTo(p.dx, p.dy);
+    }
+    path.close();
+    canvas.drawPath(path, Paint()..color = AppColors.accent.withValues(alpha: 0.18));
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = AppColors.accent
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2 / scale);
+  }
+
+  @override
+  bool shouldRepaint(_LassoPainter old) => old.revision != revision || old.pts.length != pts.length;
+}
+
+/// What to do with a drawn selection.
+Future<PolyAction?> showPolygonActions(BuildContext context) => showModalBottomSheet<PolyAction>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final (a, icon, key) in const [
+            (PolyAction.removeText, Icons.format_clear_rounded, 'poly_removeText'),
+            (PolyAction.rebuild, Icons.auto_fix_high_rounded, 'poly_rebuild'),
+            (PolyAction.whiteFill, Icons.format_color_fill_rounded, 'poly_white'),
+            (PolyAction.restoreOriginal, Icons.history_rounded, 'poly_restore'),
+          ])
+            ListTile(
+              leading: Icon(icon),
+              title: Text(context.tr(key)),
+              subtitle: Text(context.tr('${key}Hint'), style: TextStyle(color: AppColors.textDim, fontSize: 12)),
+              onTap: () => Navigator.pop(ctx, a),
+            ),
+        ]),
+      ),
+    );
