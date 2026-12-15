@@ -98,8 +98,10 @@ enum CleanMethod { auto, restore, whiteFill, keep }
 /// ok – cleaned and verified; offered – the result was not reliable, so the
 /// original was kept and alternatives are offered; needsBubble – the balloon
 /// outline could not be found, the user should tap / select it; kept – the
-/// user chose to keep the text; failed – the chosen method could not run.
-enum CleanStatus { none, ok, offered, needsBubble, kept, failed }
+/// user chose to keep the text; failed – the chosen method could not run;
+/// review – applied, but the check was not sure: waits for the user's
+/// approval (approve keeps it, reject brings the original back).
+enum CleanStatus { none, ok, offered, needsBubble, kept, failed, review }
 
 class TextRegion {
   String id;
@@ -143,6 +145,10 @@ class TextRegion {
   /// Point inside the balloon chosen by the user (image coordinates).
   Offset? bubbleSeed;
 
+  /// OCR boxes of the single letters (or words / lines). The lettering mask
+  /// is built only inside these. Empty for manual regions → [textRect].
+  List<Rect> letterRects;
+
   /// Translation quality 0–10 from the review / quality check (null = not checked).
   int? qaScore;
 
@@ -168,11 +174,13 @@ class TextRegion {
     this.cleanStatus = CleanStatus.none,
     this.cleanConfidence,
     this.bubbleSeed,
+    List<Rect>? letterRects,
     this.qaScore,
     List<String>? qaNotes,
   })  : id = id ?? newId(),
         layoutRect = layoutRect ?? textRect,
         alternatives = alternatives ?? [],
+        letterRects = letterRects ?? [],
         qaNotes = qaNotes ?? [],
         style = style ?? LetterStyle();
 
@@ -197,6 +205,7 @@ class TextRegion {
         if (cleanStatus != CleanStatus.none) 'cs': cleanStatus.name,
         if (cleanConfidence != null) 'cc': cleanConfidence,
         if (bubbleSeed != null) 'seed': [bubbleSeed!.dx, bubbleSeed!.dy],
+        if (letterRects.isNotEmpty) 'lr': [for (final r in letterRects) rectToJson(r)],
         if (qaScore != null) 'qa': qaScore,
         if (qaNotes.isNotEmpty) 'qaN': qaNotes,
       };
@@ -219,6 +228,7 @@ class TextRegion {
             ? LetterStyle.fromJson((j['style'] as Map).cast<String, dynamic>())
             : null,
         speaker: j['spk'] as String? ?? '',
+        letterRects: [for (final r in (j['lr'] as List? ?? const [])) rectFromJson(r)],
         cleanMethod: CleanMethod.values.firstWhere((e) => e.name == j['cm'], orElse: () => CleanMethod.auto),
         cleanStatus: CleanStatus.values.firstWhere((e) => e.name == j['cs'], orElse: () => CleanStatus.none),
         cleanConfidence: (j['cc'] as num?)?.toDouble(),

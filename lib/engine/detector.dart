@@ -9,11 +9,19 @@ import '../models/models.dart';
 class OcrLine {
   final Rect box;
   final String text;
-  const OcrLine(this.box, this.text);
 
-  Map<String, dynamic> toJson() => {'b': rectToJson(box), 't': text};
-  factory OcrLine.fromJson(Map<String, dynamic> j) =>
-      OcrLine(rectFromJson(j['b']), j['t'] as String);
+  /// Boxes of the single letters (ML Kit symbols; word boxes when the
+  /// engine gives no letters). Used for precise lettering masks.
+  final List<Rect> chars;
+  const OcrLine(this.box, this.text, [this.chars = const []]);
+
+  Map<String, dynamic> toJson() => {
+        'b': rectToJson(box),
+        't': text,
+        if (chars.isNotEmpty) 'c': [for (final c in chars) rectToJson(c)],
+      };
+  factory OcrLine.fromJson(Map<String, dynamic> j) => OcrLine(rectFromJson(j['b']), j['t'] as String,
+      [for (final c in (j['c'] as List? ?? const [])) rectFromJson(c)]);
 }
 
 /// Input for the detector (sendable to an isolate).
@@ -389,6 +397,7 @@ List<Map<String, dynamic>> detectRegions(DetectInput d) {
       }
     }
     regions.add(TextRegion(
+      letterRects: [for (final l in g.lines) ...(l.chars.isNotEmpty ? l.chars : [l.box])],
       type: type,
       bubbleRect: bubble,
       textRect: g.box.inflate(math.max(2, lh * 0.12)),
@@ -420,6 +429,7 @@ List<Map<String, dynamic>> detectRegions(DetectInput d) {
       final second = identical(first, host) ? r : host;
       host.sourceText = '${first.sourceText} ${second.sourceText}'.trim();
       host.textRect = host.textRect.expandToInclude(r.textRect);
+      host.letterRects = [...host.letterRects, ...r.letterRects];
       host.bubbleRect = host.bubbleRect.expandToInclude(r.bubbleRect);
       host.layoutRect = layoutFor(host.bubbleRect, host.textRect, host.type,
           host.type == RegionType.caption);

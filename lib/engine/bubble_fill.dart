@@ -2,7 +2,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect;
 
+import '../models/models.dart' show RegionType, TextRegion;
 import 'cleaner.dart' show InkMask, colorDist2;
+import 'detector.dart' show layoutFor;
 import 'raster.dart';
 
 /// The inside of a speech balloon, found by flooding its light interior
@@ -139,7 +141,15 @@ BubbleInterior? findInterior(Raster ras, Rect text, {Offset? seed}) {
       if (nx < 0 || ny < 0 || nx >= sw || ny >= sh) continue;
       final nk = ny * sw + nx;
       if (inR[nk] != 0) continue;
-      if (colorDist2(px, ((ny + sy0) * w + nx + sx0) * 4, cr, cg, cb) >= thr) continue;
+      final ni = ((ny + sy0) * w + nx + sx0) * 4;
+      final d = colorDist2(px, ni, cr, cg, cb);
+      if (d >= thr) {
+        // Shaded balloons: follow a smooth gradient (small steps between
+        // neighbours), never across an edge such as the outline or text.
+        if (d >= 120 * 120) continue;
+        final ci = ((ly + sy0) * w + lx + sx0) * 4;
+        if (colorDist2(px, ni, px[ci], px[ci + 1], px[ci + 2]) >= 10 * 10) continue;
+      }
       inR[nk] = 1;
       stack.add(nk);
     }
@@ -233,4 +243,24 @@ int fillInterior(Raster ras, BubbleInterior b, {(int, int, int)? color}) {
     n++;
   }
   return n;
+}
+
+/// Second, full-resolution balloon check after detection: the coarse
+/// detector works on a reduced grey image and misses shaded or coloured
+/// balloons. A closed, light interior that encloses the text and is not
+/// much larger than a balloon would be marks the region as "in a balloon".
+void refineBalloons(Raster ras, List<TextRegion> regions) {
+  for (final r in regions) {
+    if (r.fillColor != null || r.type == RegionType.sfx) continue;
+    final b = findInterior(ras, r.textRect);
+    if (b == null || !b.reliable) continue;
+    final ta = r.textRect.width * r.textRect.height;
+    final ba = b.bounds.width * b.bounds.height;
+    if (ba > ta * 12 || !b.bounds.inflate(2).contains(r.textRect.center)) continue;
+    if ((b.r * 299 + b.g * 587 + b.b * 114) ~/ 1000 < 150) continue;
+    r.fillColor = 0xFF000000 | (b.r << 16) | (b.g << 8) | b.b;
+    r.bubbleRect = b.bounds;
+    if (r.type == RegionType.other) r.type = RegionType.speech;
+    r.layoutRect = layoutFor(r.bubbleRect, r.textRect, r.type, false);
+  }
 }

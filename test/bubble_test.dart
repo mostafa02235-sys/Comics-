@@ -92,8 +92,9 @@ void expectFilled(Raster out, Raster before, Inside inner, (int, int, int) fill)
 
 RegionResult run(Raster ras, Rect text, Rect bubble, {CleanMethod method = CleanMethod.auto, Offset? seed}) {
   final orig = ras.clone();
-  return cleanTargetSmart(
+  final r = cleanTargetSmart(
       ras, orig, CleanTarget(text, bubble, true, method: method, seed: seed, id: 'r'), RestoreStats());
+  return r;
 }
 
 void main() {
@@ -106,7 +107,7 @@ void main() {
     final before = scene(400, 300, outer, inner).ras;
     final res = run(s.ras, text, const Rect.fromLTWH(80, 70, 240, 180));
     expect(res.status, CleanStatus.ok);
-    expect(res.used, CleanMethod.whiteFill);
+    expect(res.kind, RegionKind.whiteBubble);
     expectFilled(s.ras, before, inner, (255, 255, 255));
   });
 
@@ -316,7 +317,7 @@ void main() {
     final rep = runAutoClean(AutoCleanArgs(base, out, const [CleanTarget(text, Rect.fromLTWH(90, 90, 220, 120), true, id: 'a')],
         maskPath: mask));
     expect(rep.regions.single.id, 'a');
-    expect(rep.whiteFilled, 1);
+    expect(rep.regions.single.accepted, isTrue);
     final m = Raster.decodeFile(mask);
     expect(m.lumAt(150, 135), anyOf(0, 255));
     expect(m.lumAt(10, 10), 0);

@@ -1691,6 +1691,7 @@ class _BubbleClean extends StatelessWidget {
     return switch (r.cleanStatus) {
       CleanStatus.ok => context.tr('st_ok') + conf,
       CleanStatus.offered => context.tr('st_offered'),
+      CleanStatus.review => context.tr('st_review') + conf,
       CleanStatus.needsBubble => context.tr('st_needsBubble'),
       CleanStatus.kept => context.tr('st_kept'),
       CleanStatus.failed => context.tr('st_failed'),

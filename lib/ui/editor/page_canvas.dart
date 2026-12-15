@@ -561,7 +561,7 @@ class _FitPainter extends CustomPainter {
 /// red balloon must be selected, grey original kept.
 Color cleanStatusColor(TextRegion r) => switch (r.cleanStatus) {
       CleanStatus.ok => const Color(0xFF34C77B),
-      CleanStatus.offered => const Color(0xFFF2B33D),
+      CleanStatus.offered || CleanStatus.review => const Color(0xFFF2B33D),
       CleanStatus.needsBubble || CleanStatus.failed => const Color(0xFFE5484D),
       CleanStatus.kept => const Color(0xFF9AA0A6),
       CleanStatus.none => regionColor(r.type),

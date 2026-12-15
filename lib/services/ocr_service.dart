@@ -6,6 +6,7 @@ import 'dart:ui' show Rect;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../engine/bubble_fill.dart' show refineBalloons;
 import '../engine/detector.dart';
 import '../engine/raster.dart';
 import '../models/models.dart';
@@ -81,10 +82,16 @@ class MlKitOcrEngine implements OcrEngine {
     for (final b in res.blocks) {
       for (final l in b.lines) {
         final r = l.boundingBox;
-        out.add(OcrLine(
-            Rect.fromLTRB(r.left / s, r.top / s + yOffset, r.right / s,
-                r.bottom / s + yOffset),
-            l.text));
+        Rect map(Rect b) => Rect.fromLTRB(b.left / s, b.top / s + yOffset, b.right / s, b.bottom / s + yOffset);
+        // Letter boxes (Android gives symbols; otherwise word boxes).
+        final chars = <Rect>[
+          for (final e in l.elements)
+            if (e.symbols.isNotEmpty)
+              for (final sym in e.symbols) map(sym.boundingBox)
+            else
+              map(e.boundingBox),
+        ];
+        out.add(OcrLine(map(r), l.text, chars));
       }
     }
     return out;
@@ -138,7 +145,7 @@ List<Map<String, dynamic>> _detect(
     String imagePath, List<Map<String, dynamic>> lineJson, bool rtl) {
   final ras = Raster.decodeFile(imagePath);
   final (lum, w, h, scale) = ras.luminance();
-  return detectRegions(DetectInput(
+  final found = detectRegions(DetectInput(
     lum: lum,
     w: w,
     h: h,
@@ -148,6 +155,9 @@ List<Map<String, dynamic>> _detect(
     lines: lineJson.map(OcrLine.fromJson).toList(),
     rightToLeft: rtl,
   ));
+  final regions = found.map(TextRegion.fromJson).toList();
+  refineBalloons(ras, regions);
+  return regions.map((r) => r.toJson()).toList();
 }
 
 void _cropToFile(String path, double l, double t, double w, double h, String out) {

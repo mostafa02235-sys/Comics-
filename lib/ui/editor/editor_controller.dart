@@ -324,6 +324,8 @@ class EditorController extends ChangeNotifier {
       r.bubbleRect = r.bubbleRect.shift(d);
       r.textRect = r.textRect.shift(d);
       r.layoutRect = r.layoutRect.shift(d);
+      // The OCR letter boxes no longer match: the mask uses the text box.
+      r.letterRects = [];
     }
     refresh();
   }
@@ -348,6 +350,7 @@ class EditorController extends ChangeNotifier {
       r.textRect = _mapRect(r.textRect, old, newRect);
       r.layoutRect = _mapRect(r.layoutRect, old, newRect);
       r.bubbleRect = newRect;
+      r.letterRects = [];
     }
     refresh();
   }

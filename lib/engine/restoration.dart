@@ -13,6 +13,10 @@ enum RestoreMethod { flat, gradient, texture }
 class RestoreStats {
   int flat = 0, gradient = 0, texture = 0, retries = 0;
 
+  /// Pixels rebuilt by copying patches of the artwork (less certain than
+  /// a flat or smooth continuation).
+  int texturePixels = 0;
+
   /// Areas whose result still failed the quality check after the retry.
   final List<Rect> defects = [];
   int get areas => flat + gradient + texture;
@@ -39,11 +43,11 @@ int _lum(Uint8List px, int i) => (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 11
 ///    first, so lines and textures continue through the removed text.
 /// Every part is then checked (colour shift, blur, broken outlines) and
 /// rebuilt once more with a larger context if a defect remains.
-RestoreStats restoreMasked(Raster ras, InkMask mask, {RestoreStats? stats}) {
+RestoreStats restoreMasked(Raster ras, InkMask mask, {RestoreStats? stats, AvoidMap? avoid}) {
   final st = stats ?? RestoreStats();
   final w = ras.width, h = ras.height;
   // Global "still unknown" map in image coordinates (only the mask box).
-  final unknown = _Unknown(mask, w, h);
+  final unknown = _Unknown(mask, w, h, avoid);
   final comps = maskComponents(mask, eight: true);
   for (final c in comps) {
     final pix = <int>[]; // image pixel indices (y*w+x)
@@ -60,14 +64,22 @@ RestoreStats restoreMasked(Raster ras, InkMask mask, {RestoreStats? stats}) {
       backup.setRange(j * 4, j * 4 + 4, ras.px, pix[j] * 4);
     }
     final ring = _Ring.collect(ras, unknown, box);
+    // Mostly one calm colour with a few lines nearby (skin with an eyebrow,
+    // sky with a cable) is still smooth: continue it seamlessly instead of
+    // copying patches, which would pull the nearby lines into the hole.
+    // A line crossing the hole (character outline) shows up as a few very
+    // different edge pixels: then patches are needed to continue it.
+    final smoothEdge = _edgeSmooth(ras, unknown, pix) >= 0.93;
     var method = ring.flat
         ? RestoreMethod.flat
-        : ring.planeOk
+        : ring.planeOk || smoothEdge
             ? RestoreMethod.gradient
             : RestoreMethod.texture;
     _apply(ras, unknown, pix, box, ring, method, 4, 1.0);
     var q = _assess(ras, unknown, pix, box, ring);
-    if (!q.ok) {
+    // A hole bordered by one calm colour is rebuilt smoothly; detail further
+    // away (lines, hair) is not a reason to copy patches into it.
+    if (!q.ok && !smoothEdge) {
       // Second pass: rebuild from the surrounding artwork with more context.
       st.retries++;
       final first = Uint8List(pix.length * 4);
@@ -97,22 +109,81 @@ RestoreStats restoreMasked(Raster ras, InkMask mask, {RestoreStats? stats}) {
         st.gradient++;
       case RestoreMethod.texture:
         st.texture++;
+        st.texturePixels += pix.length;
     }
     if (!q.ok && pix.length >= 12) st.defects.add(box);
   }
   return st;
 }
 
+/// Share of the known pixels touching the hole (1–2 px away) that are close
+/// to their median colour: what the hole actually borders on.
+double _edgeSmooth(Raster ras, _Unknown u, List<int> pix) {
+  final W = ras.width, H = ras.height;
+  final seen = <int>{};
+  for (final p in pix) {
+    final x = p % W, y = p ~/ W;
+    for (int dy = -2; dy <= 2; dy++) {
+      for (int dx = -2; dx <= 2; dx++) {
+        final nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H || u.isUnknown(nx, ny)) continue;
+        seen.add(ny * W + nx);
+      }
+    }
+  }
+  if (seen.length < 8) return 0;
+  final rs = <int>[], gs = <int>[], bs = <int>[];
+  for (final q in seen) {
+    rs.add(ras.px[q * 4]);
+    gs.add(ras.px[q * 4 + 1]);
+    bs.add(ras.px[q * 4 + 2]);
+  }
+  rs.sort();
+  gs.sort();
+  bs.sort();
+  final m = rs.length ~/ 2;
+  final r = rs[m], g = gs[m], b = bs[m];
+  int near = 0;
+  for (final q in seen) {
+    final i = q * 4;
+    final dr = ras.px[i] - r, dg = ras.px[i + 1] - g, db = ras.px[i + 2] - b;
+    if (dr * dr + dg * dg + db * db < 18 * 18) near++;
+  }
+  return near / seen.length;
+}
+
+/// Pixels that must never be used as a source for rebuilding: every
+/// lettering area of the page (remaining letters must not be copied into
+/// the hole). Page-sized, 1 = avoid.
+class AvoidMap {
+  final int w, h;
+  final Uint8List m;
+  AvoidMap(this.w, this.h) : m = Uint8List(w * h);
+  void addRect(Rect r) {
+    final x0 = math.max(0, r.left.floor()), y0 = math.max(0, r.top.floor());
+    final x1 = math.min(w, r.right.ceil()), y1 = math.min(h, r.bottom.ceil());
+    for (int y = y0; y < y1; y++) {
+      m.fillRange(y * w + x0, math.max(y * w + x0, y * w + x1), 1);
+    }
+  }
+
+  bool at(int x, int y) => x >= 0 && y >= 0 && x < w && y < h && m[y * w + x] != 0;
+}
+
 /// Which pixels of the image still have to be rebuilt.
 class _Unknown {
   final int w, h, x0, y0, mw, mh;
   final Uint8List m;
-  _Unknown(InkMask mask, this.w, this.h)
+  final AvoidMap? avoid;
+  _Unknown(InkMask mask, this.w, this.h, [this.avoid])
       : x0 = mask.x0,
         y0 = mask.y0,
         mw = mask.w,
         mh = mask.h,
         m = Uint8List.fromList(mask.m);
+  /// Known pixel that must not be copied from (lettering area).
+  bool isAvoided(int x, int y) => avoid != null && avoid!.at(x, y) && !isUnknown(x, y);
+
   bool isUnknown(int x, int y) {
     final mx = x - x0, my = y - y0;
     if (mx < 0 || my < 0 || mx >= mw || my >= mh) return false;
@@ -138,8 +209,9 @@ class _Ring {
   final List<double>? plane; // 3 channels × (a, bx, by) around the box centre
   final double cx, cy;
   final bool planeOk;
+  final double smoothShare; // ring pixels close to the median colour
   _Ring(this.idx, this.r, this.g, this.b, this.spread, this.lumStd, this.flat, this.plane, this.cx,
-      this.cy, this.planeOk);
+      this.cy, this.planeOk, [this.smoothShare = 0]);
 
   static _Ring collect(Raster ras, _Unknown u, Rect box) {
     final w = ras.width, h = ras.height;
@@ -148,11 +220,18 @@ class _Ring {
     final idx = <int>[];
     final x0 = math.max(0, a.left.floor()), x1 = math.min(w - 1, a.right.ceil());
     final y0 = math.max(0, a.top.floor()), y1 = math.min(h - 1, a.bottom.ceil());
+    final avoided = <int>[];
     for (int y = y0; y <= y1; y++) {
       for (int x = x0; x <= x1; x++) {
-        if (!u.isUnknown(x, y)) idx.add(y * w + x);
+        if (u.isUnknown(x, y)) continue;
+        if (u.isAvoided(x, y)) {
+          avoided.add(y * w + x);
+        } else {
+          idx.add(y * w + x);
+        }
       }
     }
+    if (idx.length < 24) idx.addAll(avoided);
     final cx = box.center.dx, cy = box.center.dy;
     if (idx.length < 6) {
       return _Ring(idx, 255, 255, 255, 0, 0, true, null, cx, cy, false);
@@ -229,7 +308,13 @@ class _Ring {
     // colour is rebuilt as a gradient; otherwise a calm area is flat.
     final gradientBetter = planeOk && planeRms < dev * 0.6 && dev > 2;
     final flat = dev < 8 && !gradientBetter;
-    return _Ring(idx, r, g, b, dev, lumStd, flat, plane, cx, cy, planeOk);
+    int near = 0;
+    for (final p in idx) {
+      final i = p * 4;
+      final dr = ras.px[i] - r, dg = ras.px[i + 1] - g, db = ras.px[i + 2] - b;
+      if (dr * dr + dg * dg + db * db < 16 * 16) near++;
+    }
+    return _Ring(idx, r, g, b, dev, lumStd, flat, plane, cx, cy, planeOk, near / idx.length);
   }
 }
 
@@ -246,17 +331,102 @@ void _apply(Raster ras, _Unknown u, List<int> pix, Rect box, _Ring ring, Restore
         ras.px[i + 3] = 255;
       }
     case RestoreMethod.gradient:
-      final pl = ring.plane!;
+      final pl = ring.plane;
       for (final p in pix) {
         final dx = p % w - ring.cx, dy = p ~/ w - ring.cy;
         final i = p * 4;
         for (int ch = 0; ch < 3; ch++) {
-          ras.px[i + ch] = (pl[ch * 3] + pl[ch * 3 + 1] * dx + pl[ch * 3 + 2] * dy).round().clamp(0, 255);
+          ras.px[i + ch] = pl == null || !ring.planeOk
+              ? [ring.r, ring.g, ring.b][ch]
+              : (pl[ch * 3] + pl[ch * 3 + 1] * dx + pl[ch * 3 + 2] * dy).round().clamp(0, 255);
         }
         ras.px[i + 3] = 255;
       }
+      // Seamless continuation from the pixels touching the hole.
+      _harmonic(ras, u, pix);
     case RestoreMethod.texture:
       _exemplar(ras, u, pix, box, half, radiusScale);
+  }
+}
+
+/// Harmonic (membrane) fill: every pixel becomes the average of its four
+/// neighbours, with the known pixels around the hole fixed. The result
+/// continues the surroundings without a visible edge (gradients, soft
+/// shading, flat colours). Starts from the current values.
+void _harmonic(Raster ras, _Unknown u, List<int> pix) {
+  if (pix.isEmpty) return;
+  final W = ras.width, H = ras.height;
+  final pos = <int, int>{for (int j = 0; j < pix.length; j++) pix[j]: j};
+  final n = pix.length;
+  final v = Float32List(n * 3);
+  for (int j = 0; j < n; j++) {
+    for (int ch = 0; ch < 3; ch++) {
+      v[j * 3 + ch] = ras.px[pix[j] * 4 + ch].toDouble();
+    }
+  }
+  // Neighbour table: index into v (>= 0), fixed image pixel (-(p+1)), or
+  // none (other, not yet rebuilt hole pixels / outside the image).
+  final nb = Int32List(n * 4);
+  const none = 1 << 30;
+  for (int j = 0; j < n; j++) {
+    final p = pix[j], x = p % W, y = p ~/ W;
+    final cand = [
+      if (x > 0) p - 1 else -1,
+      if (x < W - 1) p + 1 else -1,
+      if (y > 0) p - W else -1,
+      if (y < H - 1) p + W else -1,
+    ];
+    for (int k = 0; k < 4; k++) {
+      final q = cand[k];
+      if (q < 0) {
+        nb[j * 4 + k] = none;
+      } else if (pos.containsKey(q)) {
+        nb[j * 4 + k] = pos[q]!;
+      } else if (u.isUnknown(q % W, q ~/ W)) {
+        nb[j * 4 + k] = none;
+      } else {
+        nb[j * 4 + k] = -(q + 1);
+      }
+    }
+  }
+  const omega = 1.85;
+  for (int it = 0; it < 800; it++) {
+    double maxD = 0;
+    for (int j = 0; j < n; j++) {
+      double sr = 0, sg = 0, sb = 0;
+      int c = 0;
+      for (int k = 0; k < 4; k++) {
+        final q = nb[j * 4 + k];
+        if (q == none) continue;
+        if (q >= 0) {
+          sr += v[q * 3];
+          sg += v[q * 3 + 1];
+          sb += v[q * 3 + 2];
+        } else {
+          final i = (-q - 1) * 4;
+          sr += ras.px[i];
+          sg += ras.px[i + 1];
+          sb += ras.px[i + 2];
+        }
+        c++;
+      }
+      if (c == 0) continue;
+      final o = j * 3;
+      final dr = sr / c - v[o], dg = sg / c - v[o + 1], db = sb / c - v[o + 2];
+      v[o] += omega * dr;
+      v[o + 1] += omega * dg;
+      v[o + 2] += omega * db;
+      final d = dr.abs() + dg.abs() + db.abs();
+      if (d > maxD) maxD = d;
+    }
+    if (maxD < 0.3) break;
+  }
+  for (int j = 0; j < n; j++) {
+    final i = pix[j] * 4;
+    for (int ch = 0; ch < 3; ch++) {
+      ras.px[i + ch] = v[j * 3 + ch].round().clamp(0, 255);
+    }
+    ras.px[i + 3] = 255;
   }
 }
 
@@ -292,7 +462,7 @@ void _exemplar(Raster ras, _Unknown u, List<int> pix, Rect box, int half, double
   for (int y = 0; y < wh; y++) {
     int row = 0;
     for (int x = 0; x < ww; x++) {
-      row += known[y * ww + x] == 0 ? 1 : 0;
+      row += known[y * ww + x] == 0 || u.isAvoided(x + wx0, y + wy0) ? 1 : 0;
       integ[(y + 1) * (ww + 1) + x + 1] = integ[y * (ww + 1) + x + 1] + row;
     }
   }
@@ -310,45 +480,59 @@ void _exemplar(Raster ras, _Unknown u, List<int> pix, Rect box, int half, double
     if (x >= 0 && y >= 0 && x < ww && y < wh && known[y * ww + x] == 0) todo.add(y * ww + x);
   }
   int lumL(int lx, int ly) => _lum(px, ((ly + wy0) * W + lx + wx0) * 4);
-  int guard = 0;
-  while (todo.isNotEmpty && guard++ < 6000) {
-    // 1. Fill front: unknown pixels next to known ones; pick highest priority.
-    int best = -1;
-    double bestP = -1;
-    for (final t in todo) {
-      final tx = t % ww, ty = t ~/ ww;
-      final front = (tx > 0 && known[t - 1] != 0) ||
-          (tx < ww - 1 && known[t + 1] != 0) ||
-          (ty > 0 && known[t - ww] != 0) ||
-          (ty < wh - 1 && known[t + ww] != 0);
-      if (!front) continue;
-      double c = 0, grad = 0;
-      int area = 0;
-      for (int dy = -half; dy <= half; dy++) {
-        final yy = ty + dy;
-        if (yy < 0 || yy >= wh) continue;
-        for (int dx = -half; dx <= half; dx++) {
-          final xx = tx + dx;
-          if (xx < 0 || xx >= ww) continue;
-          area++;
-          final k = yy * ww + xx;
-          if (known[k] == 0) continue;
-          c += conf[k];
-          if (xx > 0 && xx < ww - 1 && known[k - 1] != 0 && known[k + 1] != 0 && yy > 0 && yy < wh - 1 &&
-              known[k - ww] != 0 && known[k + ww] != 0) {
-            final gx = (lumL(xx + 1, yy) - lumL(xx - 1, yy)).abs();
-            final gy = (lumL(xx, yy + 1) - lumL(xx, yy - 1)).abs();
-            final g = (gx + gy).toDouble();
-            if (g > grad) grad = g;
-          }
+  // Fill-front priorities, kept up to date only around each new patch
+  // (rescanning the whole hole every step is quadratic on big lettering).
+  bool isFront(int t) {
+    final tx = t % ww, ty = t ~/ ww;
+    return (tx > 0 && known[t - 1] != 0) ||
+        (tx < ww - 1 && known[t + 1] != 0) ||
+        (ty > 0 && known[t - ww] != 0) ||
+        (ty < wh - 1 && known[t + ww] != 0);
+  }
+
+  double priority(int t) {
+    final tx = t % ww, ty = t ~/ ww;
+    double c = 0, grad = 0;
+    int area = 0;
+    for (int dy = -half; dy <= half; dy++) {
+      final yy = ty + dy;
+      if (yy < 0 || yy >= wh) continue;
+      for (int dx = -half; dx <= half; dx++) {
+        final xx = tx + dx;
+        if (xx < 0 || xx >= ww) continue;
+        area++;
+        final k = yy * ww + xx;
+        if (known[k] == 0) continue;
+        c += conf[k];
+        if (xx > 0 && xx < ww - 1 && known[k - 1] != 0 && known[k + 1] != 0 && yy > 0 && yy < wh - 1 &&
+            known[k - ww] != 0 && known[k + ww] != 0) {
+          final gx = (lumL(xx + 1, yy) - lumL(xx - 1, yy)).abs();
+          final gy = (lumL(xx, yy + 1) - lumL(xx, yy - 1)).abs();
+          final g = (gx + gy).toDouble();
+          if (g > grad) grad = g;
         }
       }
-      final pr = (c / math.max(1, area)) * (0.05 + grad / 510);
+    }
+    return (c / math.max(1, area)) * (0.05 + grad / 510);
+  }
+
+  final rnd = math.Random(7);
+  final offsets = <(int, int)>[];
+  final front = <int, double>{};
+  for (final t in todo) {
+    if (isFront(t)) front[t] = priority(t);
+  }
+  int guard = 0;
+  while (todo.isNotEmpty && guard++ < 20000) {
+    // 1. Highest-priority pixel of the fill front.
+    int best = -1;
+    double bestP = -1;
+    front.forEach((t, pr) {
       if (pr > bestP) {
         bestP = pr;
         best = t;
       }
-    }
+    });
     if (best < 0) {
       // Isolated holes (no known neighbour inside the window).
       final rest = [for (final t in todo) (t ~/ ww + wy0) * W + t % ww + wx0];
@@ -359,6 +543,21 @@ void _exemplar(Raster ras, _Unknown u, List<int> pix, Rect box, int half, double
     // 2. Best matching fully-known patch (SSD on the known target pixels).
     double bestD = double.infinity;
     int sx = -1, sy = -1;
+    // Match on the target's known pixels outside lettering areas (left-over
+    // anti-aliasing or neighbouring letters would pull in wrong patches);
+    // only when too few of those exist, use every known pixel.
+    int clean = 0, all = 0;
+    for (int dy = -half; dy <= half; dy++) {
+      final ty2 = ty + dy;
+      if (ty2 < 0 || ty2 >= wh) continue;
+      for (int dx = -half; dx <= half; dx++) {
+        final tx2 = tx + dx;
+        if (tx2 < 0 || tx2 >= ww || known[ty2 * ww + tx2] == 0) continue;
+        all++;
+        if (!u.isAvoided(tx2 + wx0, ty2 + wy0)) clean++;
+      }
+    }
+    final onlyClean = clean >= math.max(6, all ~/ 3);
     double ssd(int cx, int cy, double limit) {
       double d = 0;
       for (int dy = -half; dy <= half; dy++) {
@@ -368,6 +567,7 @@ void _exemplar(Raster ras, _Unknown u, List<int> pix, Rect box, int half, double
           final tx2 = tx + dx;
           if (tx2 < 0 || tx2 >= ww) continue;
           if (known[ty2 * ww + tx2] == 0) continue;
+          if (onlyClean && u.isAvoided(tx2 + wx0, ty2 + wy0)) continue;
           final a = ((ty2 + wy0) * W + tx2 + wx0) * 4;
           final b = ((cy + dy + wy0) * W + cx + dx + wx0) * 4;
           final dr = px[a] - px[b], dg = px[a + 1] - px[b + 1], db = px[a + 2] - px[b + 2];
@@ -380,32 +580,37 @@ void _exemplar(Raster ras, _Unknown u, List<int> pix, Rect box, int half, double
       return d + (ddx * ddx + ddy * ddy) * 2.0;
     }
 
-    const step = 3;
-    for (int cy = half; cy < wh - half; cy += step) {
-      for (int cx = half; cx < ww - half; cx += step) {
-        if (!validSource(cx, cy)) continue;
-        final d = ssd(cx, cy, bestD);
-        if (d < bestD) {
-          bestD = d;
-          sx = cx;
-          sy = cy;
-        }
+    // Candidates: offsets that worked for recent patches (coherent
+    // continuation of lines and textures), random positions in the window,
+    // then a local refinement around the best one (PatchMatch-style).
+    void tryAt(int cx, int cy) {
+      if (!validSource(cx, cy)) return;
+      final d = ssd(cx, cy, bestD);
+      if (d < bestD) {
+        bestD = d;
+        sx = cx;
+        sy = cy;
       }
     }
+
+    for (final (ox, oy) in offsets) {
+      tryAt(tx + ox, ty + oy);
+    }
+    final nCand = math.min(900, (ww - 2 * half) * (wh - 2 * half) ~/ 9 + 1);
+    for (int c = 0; c < nCand; c++) {
+      tryAt(half + rnd.nextInt(math.max(1, ww - 2 * half)), half + rnd.nextInt(math.max(1, wh - 2 * half)));
+    }
     if (sx >= 0) {
-      final rx = sx, ry = sy;
-      for (int dy = -step + 1; dy < step; dy++) {
-        for (int dx = -step + 1; dx < step; dx++) {
-          final cx = rx + dx, cy = ry + dy;
-          if (!validSource(cx, cy)) continue;
-          final d = ssd(cx, cy, bestD);
-          if (d < bestD) {
-            bestD = d;
-            sx = cx;
-            sy = cy;
+      for (int rad = 4; rad >= 1; rad ~/= 2) {
+        final rx = sx, ry = sy;
+        for (int dy = -rad; dy <= rad; dy += rad) {
+          for (int dx = -rad; dx <= rad; dx += rad) {
+            tryAt(rx + dx, ry + dy);
           }
         }
       }
+      offsets.insert(0, (sx - tx, sy - ty));
+      if (offsets.length > 12) offsets.removeLast();
     }
     if (sx < 0) {
       final rest = [for (final t in todo) (t ~/ ww + wy0) * W + t % ww + wx0];
@@ -439,18 +644,21 @@ void _exemplar(Raster ras, _Unknown u, List<int> pix, Rect box, int half, double
         known[k] = 1;
         conf[k] = newConf;
         todo.remove(k);
+        front.remove(k);
       }
     }
-  }
-  // Soften the seam between copied patches (one light pass, rebuilt pixels only).
-  final copy = Uint8List.fromList(px);
-  for (final p in pix) {
-    final x = p % W, y = p ~/ W;
-    if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
-    for (int ch = 0; ch < 3; ch++) {
-      final i = p * 4 + ch;
-      final s = copy[i] * 4 + copy[i - 4] + copy[i + 4] + copy[i - W * 4] + copy[i + W * 4];
-      px[i] = s ~/ 8;
+    // Update the front around the new patch.
+    final r2 = 2 * half + 1;
+    for (int yy = math.max(0, ty - r2); yy <= math.min(wh - 1, ty + r2); yy++) {
+      for (int xx = math.max(0, tx - r2); xx <= math.min(ww - 1, tx + r2); xx++) {
+        final k = yy * ww + xx;
+        if (known[k] != 0 || !todo.contains(k)) continue;
+        if (isFront(k)) {
+          front[k] = priority(k);
+        } else {
+          front.remove(k);
+        }
+      }
     }
   }
 }

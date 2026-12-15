@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Offset;
 
-import '../models/models.dart' show CleanMethod;
+import '../models/models.dart' show CleanMethod, RegionType;
 import 'raster.dart';
 import 'restoration.dart';
 import 'smart_clean.dart';
@@ -20,8 +20,19 @@ class CleanTarget {
   /// Point inside the balloon picked by the user.
   final Offset? seed;
   final String id;
+
+  /// OCR letter boxes: the lettering mask is built only inside these.
+  final List<Rect> letters;
+  final RegionType type;
   const CleanTarget(this.textRect, this.bubbleRect, this.inBubble,
-      {this.method = CleanMethod.auto, this.seed, this.id = ''});
+      {this.method = CleanMethod.auto,
+      this.seed,
+      this.id = '',
+      this.letters = const [],
+      this.type = RegionType.speech});
+
+  CleanTarget withMethod(CleanMethod m) =>
+      CleanTarget(textRect, bubbleRect, inBubble, method: m, seed: seed, id: id, letters: letters, type: type);
 }
 
 enum BrushMode { heal, paint, restore }
@@ -70,6 +81,7 @@ class CleanReport {
 
   int get whiteFilled => regions.where((r) => r.accepted && r.used == CleanMethod.whiteFill).length;
   int get offered => regions.where((r) => r.status.name == 'offered').length;
+  int get review => regions.where((r) => r.status.name == 'review').length;
   int get needsBubble => regions.where((r) => r.status.name == 'needsBubble').length;
 
   CleanReport copyWith({int? repaired, int? aiRestored, String? aiError}) => CleanReport(
@@ -562,7 +574,11 @@ class AutoCleanArgs {
 
   /// When set, a mask of every changed pixel is written here (layer).
   final String? maskPath;
-  const AutoCleanArgs(this.basePath, this.outPath, this.targets, {this.verifyAgainst, this.maskPath});
+
+  /// Every lettering area of the page (never used as a rebuilding source).
+  final List<CleanTarget> allTargets;
+  const AutoCleanArgs(this.basePath, this.outPath, this.targets,
+      {this.verifyAgainst, this.maskPath, this.allTargets = const []});
 }
 
 /// Cleans every target with its own method (see [cleanTargetSmart]) and
@@ -573,11 +589,12 @@ CleanReport runAutoClean(AutoCleanArgs a) {
   final vp = a.verifyAgainst;
   final orig = vp == null || vp == a.basePath ? ras.clone() : Raster.decodeFile(vp);
   final stats = RestoreStats();
-  final results = smartClean(ras, orig, a.targets, stats);
+  final results = smartClean(ras, orig, a.targets, stats,
+      allTargets: a.allTargets.isEmpty ? a.targets : [...a.allTargets, ...a.targets]);
   File(a.outPath).writeAsBytesSync(ras.encodePng());
   final mp = a.maskPath;
   if (mp != null) File(mp).writeAsBytesSync(changeMask(ras, orig).encodePng());
-  final inpainted = results.where((r) => r.accepted && r.used == CleanMethod.restore).length;
+  final inpainted = results.where((r) => r.applied && r.used == CleanMethod.restore).length;
   return CleanReport(a.targets.length, inpainted, 0, stats.texture, stats.retries,
       List.of(stats.defects), 0, null, results);
 }
