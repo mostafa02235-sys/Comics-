@@ -481,19 +481,10 @@ class EditorController extends ChangeNotifier {
           final rep = selectedOnly
               ? await processor.cleanRegions(project, page, targets)
               : await processor.autoClean(project, page);
-          _step(labels[2], 0.8);
-          // Final check for stray marks left inside the cleaned balloons.
-          final left = (await doctor.inspect(project, page, translation: false, lettering: false))
-              .where((i) => i.kind == IssueKind.strayMark && i.autoFix && targets.any((t) => t.id == i.regionId))
-              .toList();
-          int extra = 0;
-          if (left.isNotEmpty) {
-            await processor.applyRepairs(project, page, doctor.repairOps(page, left));
-            extra = left.length;
-          }
+          _step(labels[2], 0.9);
           issues = [];
           changed();
-          return rep.copyWith(repaired: rep.repaired + extra);
+          return rep;
         });
       });
 
@@ -510,6 +501,43 @@ class EditorController extends ChangeNotifier {
           return rep;
         });
       });
+
+  /// Keeps a result that was waiting for approval.
+  void approveClean(TextRegion r) {
+    if (r.cleanStatus != CleanStatus.review) return;
+    checkpoint();
+    r.cleanStatus = CleanStatus.ok;
+    changed();
+  }
+
+  /// Approves every result waiting for approval on this page.
+  int approveAllCleans() {
+    final todo = page.regions.where((r) => r.cleanStatus == CleanStatus.review).toList();
+    if (todo.isEmpty) return 0;
+    checkpoint();
+    for (final r in todo) {
+      r.cleanStatus = CleanStatus.ok;
+    }
+    changed();
+    return todo.length;
+  }
+
+  /// Rejects a result: the original pixels of the region come back and the
+  /// region waits for another method (marked amber).
+  Future<void> rejectClean(String label, TextRegion r) => _busy(label, () async {
+        checkpoint();
+        await _safe(() async {
+          final method = r.cleanMethod;
+          r.cleanMethod = CleanMethod.keep;
+          await processor.cleanRegions(project, page, [r]);
+          r.cleanMethod = method == CleanMethod.keep ? CleanMethod.auto : method;
+          r.cleanStatus = CleanStatus.offered;
+          r.cleanConfidence = null;
+        });
+        changed();
+      });
+
+  int get pendingReview => page.regions.where((r) => r.cleanStatus == CleanStatus.review).length;
 
   /// Before / after previews (original, AI restore, white fill) of [r].
   Future<List<CleanAlternative>> alternatives(String label, TextRegion r) =>

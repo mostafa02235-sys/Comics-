@@ -71,3 +71,60 @@ class StabilityEraseProvider implements RestorationProvider {
   @override
   void close() => _http.close();
 }
+
+/// IOPaint server (open source, https://github.com/Sanster/IOPaint): runs
+/// dedicated inpainting models — LaMa, and "manga" for comic pages — on
+/// your own computer or server. Start it with e.g.
+///   iopaint start --model=lama --host=0.0.0.0 --port=8080
+/// and enter http://<computer-ip>:8080 in Settings. No key is needed; an
+/// optional token is sent as "Authorization: Bearer" for servers behind a
+/// proxy.
+class IoPaintProvider implements RestorationProvider {
+  final Uri base;
+  final String? token;
+  final http.Client _http;
+  IoPaintProvider(String url, {this.token, http.Client? httpClient})
+      : base = Uri.parse(url.trim().endsWith('/') ? url.trim() : '${url.trim()}/'),
+        _http = httpClient ?? http.Client();
+
+  @override
+  String get name => 'IOPaint (${base.host})';
+
+  @override
+  Future<Uint8List> erase(Uint8List image, Uint8List mask) async {
+    if (!base.hasScheme || base.host.isEmpty) {
+      throw AiException('No IOPaint server address. Add it in Settings → Image restoration.');
+    }
+    final uri = base.resolve('api/v1/inpaint');
+    http.Response res;
+    try {
+      res = await _http
+          .post(uri,
+              headers: {
+                'content-type': 'application/json',
+                if ((token ?? '').isNotEmpty) 'authorization': 'Bearer $token',
+              },
+              body: jsonEncode({
+                'image': base64Encode(image),
+                'mask': base64Encode(mask),
+              }))
+          .timeout(const Duration(seconds: 120));
+    } on SocketException {
+      throw AiException('Cannot reach the IOPaint server at ${base.host}. Is it running and on the same network?');
+    } on TimeoutException {
+      throw AiException('The IOPaint server did not respond in time.');
+    } on http.ClientException catch (e) {
+      throw AiException('Cannot reach the IOPaint server: ${e.message}');
+    }
+    if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) return res.bodyBytes;
+    var msg = utf8.decode(res.bodyBytes, allowMalformed: true);
+    if (msg.length > 240) msg = '${msg.substring(0, 240)}…';
+    throw AiException(switch (res.statusCode) {
+      401 || 403 => 'The IOPaint server refused the request: $msg',
+      _ => 'IOPaint error ${res.statusCode}: $msg',
+    });
+  }
+
+  @override
+  void close() => _http.close();
+}

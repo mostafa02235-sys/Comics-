@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:image/image.dart' as img;
 import 'package:printing/printing.dart';
 
 import '../models/models.dart';
@@ -52,6 +54,22 @@ String _ext(String name) {
   return i < 0 ? '' : name.substring(i + 1).toLowerCase();
 }
 
+/// PNG of [path] turned upright when the JPEG has an EXIF orientation other
+/// than "normal"; null when nothing needs to change.
+Uint8List? uprightJpeg(String path) {
+  try {
+    final bytes = File(path).readAsBytesSync();
+    final exif = img.decodeJpgExif(bytes);
+    final o = exif?.imageIfd.orientation;
+    if (o == null || o == 1) return null;
+    final im = img.decodeJpg(bytes);
+    if (im == null) return null;
+    return img.encodePng(img.bakeOrientation(im), level: 4);
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<(int, int)> imageSize(String path) async {
   final buffer = await ui.ImmutableBuffer.fromFilePath(path);
   try {
@@ -90,10 +108,21 @@ class ImportService {
 
   Future<ComicPage> _addImageFile(Project p, File src, String ext) async {
     final page = ComicPage(originalFile: '', width: 0, height: 0);
-    final rel = 'pages/${page.id}/original.${ext == 'jpeg' ? 'jpg' : ext}';
-    final dest = File(store.abs(p, rel));
+    var rel = 'pages/${page.id}/original.${ext == 'jpeg' ? 'jpg' : ext}';
+    var dest = File(store.abs(p, rel));
     await dest.parent.create(recursive: true);
-    await src.copy(dest.path); // bit-exact copy: resolution is preserved
+    // Photos taken with a phone are often stored sideways with an EXIF
+    // "rotate" flag. The OCR and the screen apply the flag, the pixel engine
+    // would not — every box would land in the wrong place. Such images are
+    // turned upright once, losslessly (PNG).
+    final upright = (ext == 'jpg' || ext == 'jpeg') ? await Isolate.run(() => uprightJpeg(src.path)) : null;
+    if (upright != null) {
+      rel = 'pages/${page.id}/original.png';
+      dest = File(store.abs(p, rel));
+      await dest.writeAsBytes(upright, flush: true);
+    } else {
+      await src.copy(dest.path); // bit-exact copy: resolution is preserved
+    }
     final (w, h) = await imageSize(dest.path);
     page
       ..originalFile = rel

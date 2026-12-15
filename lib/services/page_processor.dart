@@ -11,7 +11,7 @@ import '../ai/translation_qa.dart';
 import '../engine/cleaner.dart';
 import '../engine/inspector.dart';
 import '../engine/raster.dart';
-import '../engine/restoration.dart';
+import '../engine/ai_region.dart';
 import '../engine/smart_clean.dart';
 import '../engine/lettering.dart' as lettering;
 import '../models/models.dart';
@@ -385,7 +385,10 @@ class PageProcessor {
 
   static CleanTarget targetOf(TextRegion r, {CleanMethod? method}) =>
       CleanTarget(r.textRect, r.bubbleRect, r.fillColor != null,
-          method: method ?? r.cleanMethod, seed: r.bubbleSeed, id: r.id);
+          method: method ?? r.cleanMethod, seed: r.bubbleSeed, id: r.id, letters: r.letterRects, type: r.type);
+
+  /// Every lettering area of the page (sources for rebuilding avoid them).
+  static List<CleanTarget> allTargetsOf(ComicPage page) => [for (final r in page.regions) targetOf(r)];
 
   /// Stores each region's cleaning outcome on the region.
   static void applyResults(ComicPage page, CleanReport rep) {
@@ -407,42 +410,60 @@ class PageProcessor {
     return f.existsSync() ? f.path : null;
   }
 
-  /// Sends areas that still failed the on-device quality check to the
-  /// online restoration service (only small crops, never the whole page)
-  /// and blends the results into [outAbs]. Returns the updated report.
-  Future<CleanReport> _onlineRestore(Project p, ComicPage page, String outAbs, CleanReport rep) async {
-    if (settings.restoreEngine != RestoreEngine.stability || rep.defects.isEmpty) return rep;
-    if (!settings.hasRestoreKey) {
-      return rep.copyWith(aiError: 'No API key for the AI restoration service (Settings → Image restoration).');
+  RestorationProvider? _restoreProvider() => switch (settings.restoreEngine) {
+        RestoreEngine.onDevice => null,
+        RestoreEngine.stability => settings.hasRestoreKey ? StabilityEraseProvider(settings.restoreKey!) : null,
+        RestoreEngine.iopaint => settings.iopaintUrl.trim().isEmpty
+            ? null
+            : IoPaintProvider(settings.iopaintUrl, token: settings.restoreKey),
+      };
+
+  /// AI Restoration: regions set to "AI restoration" are rebuilt by the
+  /// configured inpainting model (IOPaint / Stability) — only a crop around
+  /// each region with its precise lettering mask is sent. Each result is
+  /// pasted on the lettering pixels only and verified; a failing result is
+  /// dropped (the on-device result stays). Updates [outAbs] and [rep].
+  Future<CleanReport> _aiRestore(Project p, ComicPage page, String outAbs, List<TextRegion> regions,
+      CleanReport rep) async {
+    final want = regions.where((r) => r.cleanMethod == CleanMethod.restore).toList();
+    if (want.isEmpty || settings.restoreEngine == RestoreEngine.onDevice) return rep;
+    final provider = _restoreProvider();
+    if (provider == null) {
+      return rep.copyWith(aiError: 'No AI restoration model is set up (Settings → Image restoration).');
     }
     final dir = await Directory('${store.projectDir(p.id).path}/tmp_restore_${DateTime.now().microsecondsSinceEpoch}')
         .create(recursive: true);
-    final provider = StabilityEraseProvider(settings.restoreKey!);
     try {
       final orig = originalPath(p, page);
-      final holes = rep.defects;
+      final targets = [for (final r in want) targetOf(r)];
       final dirPath = dir.path;
-      final crops = await Isolate.run(() => makeRestoreCrops(CropArgs(orig, holes, dirPath)));
+      final crops = await Isolate.run(() => makeAiCrops(AiCropArgs(orig, targets, dirPath)));
       final results = <String?>[];
       String? error;
-      for (int i = 0; i < crops.length; i++) {
+      for (final c in crops) {
         try {
-          final out = await provider.erase(
-              await File(crops[i].imagePath).readAsBytes(), await File(crops[i].maskPath).readAsBytes());
-          final f = File('$dirPath/crop_${i}_out.png');
+          final out = await provider.erase(await File(c.imagePath).readAsBytes(), await File(c.maskPath).readAsBytes());
+          final f = File('$dirPath/${c.id}_out.png');
           await f.writeAsBytes(out);
           results.add(f.path);
         } on AiException catch (e) {
           error ??= e.message;
           results.add(null);
-          if (e.message.contains('rejected') || e.message.contains('credits')) break;
+          if (e.message.contains('rejected') || e.message.contains('credits') || e.message.contains('reach')) break;
         }
       }
       while (results.length < crops.length) {
         results.add(null);
       }
-      final done = await Isolate.run(() => pasteRestoredCrops(PasteArgs(outAbs, crops, results)));
-      return rep.copyWith(aiRestored: done, aiError: error);
+      final used = await Isolate.run(
+          () => pasteAiResults(AiPasteArgs(outAbs, orig, outAbs, targets, crops, results)));
+      // The AI outcome replaces the on-device outcome of those regions.
+      final merged = [
+        for (final r in rep.regions)
+          used.where((u) => u.id == r.id).firstOrNull ?? r,
+      ];
+      return CleanReport(rep.cleaned, rep.inpainted, rep.repaired, rep.reconstructed, rep.retries, rep.defects,
+          used.length, error, merged);
     } finally {
       provider.close();
       try {
@@ -461,9 +482,10 @@ class PageProcessor {
     final base = originalPath(p, page);
     await File(out).parent.create(recursive: true);
     final mask = _maskPathFor(p, rel);
+    final all = allTargetsOf(page);
     var report = await Isolate.run(
-        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: base, maskPath: mask)));
-    report = await _onlineRestore(p, page, out, report);
+        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: base, maskPath: mask, allTargets: all)));
+    report = await _aiRestore(p, page, out, page.regions.where((r) => r.clean).toList(), report);
     applyResults(page, report);
     _pushVersion(page, rel);
     if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
@@ -482,9 +504,10 @@ class PageProcessor {
     final orig = originalPath(p, page);
     await File(out).parent.create(recursive: true);
     final mask = _maskPathFor(p, rel);
+    final all = allTargetsOf(page);
     var report = await Isolate.run(
-        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: orig, maskPath: mask)));
-    report = await _onlineRestore(p, page, out, report);
+        () => runAutoClean(AutoCleanArgs(base, out, targets, verifyAgainst: orig, maskPath: mask, allTargets: all)));
+    report = await _aiRestore(p, page, out, method == null ? regions : const [], report);
     applyResults(page, report);
     _pushVersion(page, rel);
     if (page.stage.index < PageStage.cleaned.index) page.stage = PageStage.cleaned;
@@ -496,7 +519,7 @@ class PageProcessor {
   Future<List<CleanAlternative>> alternatives(Project p, ComicPage page, TextRegion r) async {
     final dir = await Directory('${store.projectDir(p.id).path}/tmp_alt/${r.id}_${DateTime.now().microsecondsSinceEpoch}')
         .create(recursive: true);
-    final args = AltArgs(originalPath(p, page), displayPath(p, page), targetOf(r), dir.path);
+    final args = AltArgs(originalPath(p, page), displayPath(p, page), targetOf(r), dir.path, allTargetsOf(page));
     return Isolate.run(() => runCleanAlternatives(args));
   }
 

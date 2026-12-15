@@ -38,7 +38,7 @@ enum ThemePref { system, dark, light }
 /// onDevice – the built-in restoration engine (offline);
 /// stability – on-device first, then Stability AI "Erase" for any area that
 ///             still fails the quality check (online, needs an API key).
-enum RestoreEngine { onDevice, stability }
+enum RestoreEngine { onDevice, stability, iopaint }
 
 /// A saved translation style the user can re-apply.
 class StylePreset {
@@ -88,6 +88,9 @@ class AppSettings extends ChangeNotifier {
   ArabicRegister register = ArabicRegister.natural;
   ThemePref themePref = ThemePref.dark;
   RestoreEngine restoreEngine = RestoreEngine.onDevice;
+
+  /// Address of an IOPaint server (LaMa / manga inpainting models).
+  String iopaintUrl = '';
 
   /// AI translator: send a reduced copy of the page image with the text so
   /// the model can see speakers, expressions and the scene.
@@ -166,6 +169,7 @@ class AppSettings extends ChangeNotifier {
         orElse: () => ThemePref.dark);
     restoreEngine = RestoreEngine.values.firstWhere((e) => e.name == j['restore'],
         orElse: () => RestoreEngine.onDevice);
+    iopaintUrl = j['iopaint'] as String? ?? '';
     useVision = j['vision'] as bool? ?? true;
     stylePresets = [
       for (final e in (j['presets'] as List? ?? const []))
@@ -195,6 +199,7 @@ class AppSettings extends ChangeNotifier {
         'register': register.name,
         'theme': themePref.name,
         'restore': restoreEngine.name,
+        'iopaint': iopaintUrl,
         'vision': useVision,
         'presets': stylePresets.map((e) => e.toJson()).toList(),
         'deepContext': deepContext,
@@ -221,6 +226,13 @@ class AppSettings extends ChangeNotifier {
   String? _restoreKey;
   String? get restoreKey => _restoreKey;
   bool get hasRestoreKey => (_restoreKey ?? '').isNotEmpty;
+
+  /// An online / server restoration model is configured and usable.
+  bool get hasRestoreModel => switch (restoreEngine) {
+        RestoreEngine.onDevice => false,
+        RestoreEngine.stability => hasRestoreKey,
+        RestoreEngine.iopaint => iopaintUrl.trim().isNotEmpty,
+      };
 
   Future<void> setRestoreKey(String? key) async {
     final k = key?.trim() ?? '';

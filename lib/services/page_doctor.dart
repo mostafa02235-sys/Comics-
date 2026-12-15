@@ -161,7 +161,11 @@ class PageDoctor {
     final cur = processor.displayPath(p, page);
     final geoms = [
       for (final r in page.regions)
-        RegionGeom(r.id, r.textRect, r.bubbleRect, r.fillColor != null, r.clean),
+        // Regions the user still has to decide on (kept, rejected, waiting
+        // for approval, balloon to select) are left alone: their original
+        // text is there on purpose.
+        RegionGeom(r.id, r.textRect, r.bubbleRect, r.fillColor != null,
+            r.clean && (r.cleanStatus == CleanStatus.none || r.cleanStatus == CleanStatus.ok)),
     ];
     final findings = await Isolate.run(() => runImageInspection(ImageInspectArgs(orig, cur, geoms)));
     for (final f in findings) {
@@ -170,10 +174,12 @@ class PageDoctor {
           out.add(PageIssue(IssueKind.textRemnant, IssueSeverity.error, f.rect,
               regionId: f.regionId, detail: '${f.pixels}'));
         case ImageFindingKind.strayMark:
-          out.add(PageIssue(IssueKind.strayMark, IssueSeverity.warning, f.rect, regionId: f.regionId));
+          // Reported only: a "mark" in a balloon can be part of the drawing.
+          out.add(PageIssue(IssueKind.strayMark, IssueSeverity.warning, f.rect,
+              regionId: f.regionId, autoFix: false));
         case ImageFindingKind.unevenFill:
           out.add(PageIssue(IssueKind.unevenFill, IssueSeverity.warning, f.rect,
-              regionId: f.regionId, detail: '${f.pixels}'));
+              regionId: f.regionId, detail: '${f.pixels}', autoFix: false));
         case ImageFindingKind.borderDamage:
           out.add(PageIssue(IssueKind.borderDamage, IssueSeverity.error, f.rect, regionId: f.regionId));
         case ImageFindingKind.artworkDamage:
@@ -491,15 +497,29 @@ class PageDoctor {
     if (todo.any((i) => i.kind == IssueKind.notCleaned)) {
       await processor.autoClean(p, page);
     }
-    // 3. Image repairs (as one new version).
-    final imageIssues = todo.where((i) => isImageIssue(i.kind) && i.kind != IssueKind.notCleaned).toList();
+    // 3. Left-over lettering: the region is cleaned again by the text
+    // removal engine, from its original pixels (precise mask, verified).
+    final remnantRegions = {
+      for (final i in todo.where((i) => i.kind == IssueKind.textRemnant))
+        if (_region(page, i.regionId) case final r?) r.id: r
+    };
+    if (remnantRegions.isNotEmpty) {
+      await processor.cleanRegions(p, page, remnantRegions.values.toList());
+    }
+    // 4. Other image repairs (as one new version).
+    final imageIssues = todo
+        .where((i) =>
+            isImageIssue(i.kind) &&
+            i.kind != IssueKind.notCleaned &&
+            !(i.kind == IssueKind.textRemnant && remnantRegions.containsKey(i.regionId)))
+        .toList();
     if (adoptPreview != null && imageIssues.isNotEmpty) {
       processor.adoptPreview(p, page, adoptPreview);
     } else {
       final ops = repairOps(page, imageIssues);
       if (ops.isNotEmpty) await processor.applyRepairs(p, page, ops);
     }
-    // 4. Lettering repairs.
+    // 5. Lettering repairs.
     applyLayoutFixes(page, todo);
     processor.store.touch(p);
     return error;
