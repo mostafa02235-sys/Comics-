@@ -325,7 +325,23 @@ RegionResult cleanTargetSmart(Raster ras, Raster orig, CleanTarget t, RestoreSta
   }
 
   // Safe cleaning / AI restoration: precise lettering mask.
-  final tm = buildTextMask(orig, lettersOf(t), within: b != null && b.reliable ? b.mask : null);
+  final within = b != null && b.reliable ? b.mask : null;
+  var tm = buildTextMask(orig, lettersOf(t), within: within);
+  if (t.letters.isNotEmpty && (tm == null || tm.problem != null || tm.pixels == 0)) {
+    // Letter boxes that miss the letters: try the whole text box.
+    final wide = buildTextMask(orig, [...t.letters, t.textRect], within: within);
+    if (wide != null && wide.problem == null && wide.pixels > 0) tm = wide;
+  }
+  // OCR letter boxes can be off on some devices: lettering colour found in
+  // the text box but outside the letter boxes → search the whole text box
+  // (still only lettering-coloured pixels, still inside the balloon).
+  if (tm != null && tm.pixels > 0 && t.letters.isNotEmpty) {
+    final missed = inkOutsideLetters(orig, tm, t.textRect, within: within);
+    if (missed > math.max(20, tm.pixels * 0.03)) {
+      final wide = buildTextMask(orig, [...t.letters, t.textRect], within: within);
+      if (wide != null && wide.pixels > 0 && wide.problem == null) tm = wide;
+    }
+  }
   if (tm == null || tm.problem != null || tm.pixels == 0) {
     final st = t.inBubble && (b == null || !b.reliable) ? CleanStatus.needsBubble : CleanStatus.offered;
     return res(CleanMethod.restore, st, 0, [tm?.problem ?? 'no lettering found']);
@@ -355,6 +371,12 @@ RegionResult cleanTargetSmart(Raster ras, Raster orig, CleanTarget t, RestoreSta
   }
   final check = verifyRegion(orig, ras, identical(m, tm.mask) ? tm : tm.withMask(m), area);
   var (conf, issues) = score(check, kind);
+  // Lettering left anywhere in the text box (not only in the letter boxes).
+  final leftOver = inkOutsideLetters(ras, tm, t.textRect, within: within);
+  if (leftOver > math.max(20, check.maskPixels * 0.03)) {
+    issues = [...issues, if (!issues.contains('text left')) 'text left'];
+    conf = math.min(conf, reviewConfidence + 0.1);
+  }
   // Artwork rebuilt from copied patches is a guess about what was under
   // the letters: shown for approval, never accepted automatically.
   if (copied > check.maskPixels * 0.2 && conf >= acceptConfidence) {

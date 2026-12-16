@@ -342,3 +342,28 @@ int _nearestRgb(Rgb c, List<Rgb> cs) {
   }
   return best;
 }
+
+
+/// Lettering-coloured pixels in [area] that lie outside the letter boxes of
+/// [tm] (and inside [within] when given). Many of them mean the OCR letter
+/// boxes are off (they are on some devices): the search must be widened.
+int inkOutsideLetters(Raster ras, TextMask tm, Rect area, {InkMask? within}) {
+  if (tm.ink.isEmpty) return 0;
+  final a = area.intersect(Rect.fromLTWH(0, 0, ras.width.toDouble(), ras.height.toDouble()));
+  final l = tm.letters;
+  int n = 0;
+  for (int y = a.top.floor(); y < a.bottom; y++) {
+    for (int x = a.left.floor(); x < a.right; x++) {
+      final lx = x - l.x0, ly = y - l.y0;
+      if (lx >= 0 && ly >= 0 && lx < l.w && ly < l.h && l.m[ly * l.w + lx] != 0) continue;
+      final w = within;
+      if (w != null) {
+        final mx = x - w.x0, my = y - w.y0;
+        if (mx < 0 || my < 0 || mx >= w.w || my >= w.h || w.m[my * w.w + mx] == 0) continue;
+      }
+      final i = (y * ras.width + x) * 4;
+      if (tm.isInk(ras.px, i) && tm.distinctInk(ras.px, i)) n++;
+    }
+  }
+  return n;
+}

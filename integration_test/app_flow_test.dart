@@ -176,7 +176,8 @@ void main() {
     // 7. AI inspection of the finished page: no cleaning or placement errors.
     final doctor = PageDoctor(processor);
     final issues = await doctor.inspect(project, page);
-    debugPrint('INSPECT: ${issues.map((i) => '${i.kind.name}/${i.severity.name}').join(', ')}');
+    debugPrint('INSPECT: ${issues.map((i) => '${i.kind.name}/${i.severity.name} ${i.area} ${i.detail}').join(', ')}');
+    debugPrint('CLEAN: ${page.regions.map((r) => '${r.sourceText}: ${r.cleanKind} ${r.cleanStatus.name} ${r.cleanIssues} letters=${r.letterRects.length}').join(' | ')}');
     expect(issues.where((i) => i.kind == IssueKind.textRemnant || i.kind == IssueKind.notCleaned), isEmpty);
     expect(issues.where((i) => i.kind == IssueKind.overflow || i.kind == IssueKind.outsideBubble), isEmpty);
     final report = await doctor.repair(project, page);
