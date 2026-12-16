@@ -16,7 +16,7 @@ import 'text_fit_test.dart' show loadFonts;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  for (final mode in ['letters', 'lines', 'shifted']) {
+  for (final mode in ['letters', 'lines', 'shifted', 'missing']) {
   test('device flow page: OCR boxes = $mode', () async {
     await loadFonts();
     final tmp = Directory.systemTemp.createTempSync('flow');
@@ -52,6 +52,8 @@ void main() {
             'lines' => const <Rect>[],
             // Bad device boxes: shifted right / down and 30 % too small.
             'shifted' => [for (final c in chars) Rect.fromCenter(center: c.center + const Offset(6, 4), width: c.width * 0.7, height: c.height * 0.7)],
+            // One letter box missing (seen on the Android emulator).
+            'missing' => [for (int k = 0; k < chars.length; k++) if (k != chars.length - 5) chars[k]],
             _ => chars,
           };
           lines.add(OcrLine(r, ln, cs));

@@ -337,7 +337,8 @@ RegionResult cleanTargetSmart(Raster ras, Raster orig, CleanTarget t, RestoreSta
   // (still only lettering-coloured pixels, still inside the balloon).
   if (tm != null && tm.pixels > 0 && t.letters.isNotEmpty) {
     final missed = inkOutsideLetters(orig, tm, t.textRect, within: within);
-    if (missed > math.max(20, tm.pixels * 0.03)) {
+    // Even one missed character (a "!" can be ~50 px) counts.
+    if (missed > math.max(15, tm.pixels * 0.002)) {
       final wide = buildTextMask(orig, [...t.letters, t.textRect], within: within);
       if (wide != null && wide.pixels > 0 && wide.problem == null) tm = wide;
     }
@@ -373,7 +374,7 @@ RegionResult cleanTargetSmart(Raster ras, Raster orig, CleanTarget t, RestoreSta
   var (conf, issues) = score(check, kind);
   // Lettering left anywhere in the text box (not only in the letter boxes).
   final leftOver = inkOutsideLetters(ras, tm, t.textRect, within: within);
-  if (leftOver > math.max(20, check.maskPixels * 0.03)) {
+  if (leftOver > math.max(15, check.maskPixels * 0.005)) {
     issues = [...issues, if (!issues.contains('text left')) 'text left'];
     conf = math.min(conf, reviewConfidence + 0.1);
   }
