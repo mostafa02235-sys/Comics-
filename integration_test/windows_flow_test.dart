@@ -208,7 +208,7 @@ void main() {
     Directory('${tmp.path}\\out').createSync();
     await ExportService(processor).renderPage(project, p1, out);
     final ex = Raster.decodeFile(out);
-    expect(ex.width, 1000);
+    expect(ex.width, before.width, reason: 'export keeps the page size');
     expect(ex.lumAt(120, 70), greaterThan(250), reason: 'white cover exported');
     final inkNow = darkIn(ex, speech.bubbleRect.deflate(30));
     expect(inkNow, greaterThan(500), reason: 'Arabic lettering drawn in the balloon');
