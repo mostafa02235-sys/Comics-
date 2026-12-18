@@ -277,6 +277,13 @@ enum PageStage { imported, detected, translated, cleaned, lettered }
 PageStage stageFrom(String? s) => PageStage.values
     .firstWhere((e) => e.name == s, orElse: () => PageStage.imported);
 
+/// Last part of a path on any platform ("C:\\x\\a.png", "/x/a.png", ZIP
+/// entries "dir/a.png" → "a.png").
+String fileNameOf(String path) {
+  final i = path.lastIndexOf(RegExp(r'[/\\]'));
+  return i < 0 ? path : path.substring(i + 1);
+}
+
 /// Shape of a white cover.
 /// brush – a finger stroke (points + radius); rect / ellipse – a box;
 /// polygon – a closed outline (polygon or freehand selection).

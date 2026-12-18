@@ -1,8 +1,8 @@
-name: Build Android APK
+name: Build Android APK and Windows app
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'windows-*']
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -198,12 +198,112 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  windows:
+    name: Windows app, installer & tests
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+
+      - name: Install dependencies
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+
+      - name: Version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Version $v"
+
+      - name: Unit and engine tests on Windows
+        run: flutter test
+
+      - name: English text recognition for Windows OCR
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $c = Get-WindowsCapability -Online | Where-Object { $_.Name -like 'Language.OCR~~~en-US*' }
+          $c | Format-Table Name, State
+          if ($c -and $c.State -ne 'Installed') { Add-WindowsCapability -Online -Name $c.Name }
+
+      - name: End-to-end test of the Windows app
+        run: flutter test integration_test/windows_flow_test.dart -d windows --reporter expanded
+
+      - name: Build Windows release
+        run: flutter build windows --release --build-name ${{ env.APP_VERSION }} --build-number ${{ github.run_number }}
+
+      - name: Bundle the Visual C++ runtime (runs on a fresh Windows)
+        shell: pwsh
+        run: |
+          $dst = "build\windows\x64\runner\Release"
+          foreach ($d in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$d" $dst -Force
+          }
+          Get-ChildItem $dst | Format-Table Name, Length
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc).Source }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DSourceDir=$PWD\build\windows\x64\runner\Release" "/DOutputDir=$PWD\dist" windows\installer\comics_studio.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+
+      - name: Portable version (no installation)
+        shell: pwsh
+        run: |
+          $p = "dist\portable\COMICS STUDIO"
+          New-Item -ItemType Directory -Force $p | Out-Null
+          Copy-Item "build\windows\x64\runner\Release\*" $p -Recurse -Force
+          Compress-Archive -Path $p -DestinationPath "dist\COMICS-STUDIO-Windows-Portable.zip" -Force
+          Remove-Item "dist\portable" -Recurse -Force
+
+      - name: Install, launch and uninstall check
+        shell: pwsh
+        run: |
+          $setup = Get-Item "dist\COMICS STUDIO Setup.exe"
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=desktopicon' -Wait
+          $app = "$env:ProgramFiles\COMICS STUDIO\comics_studio.exe"
+          if (-not (Test-Path $app)) { throw "not installed: $app" }
+          $menu = Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" -Filter 'COMICS STUDIO.lnk' -Recurse
+          $desk = Get-ChildItem "$env:PUBLIC\Desktop", "$env:USERPROFILE\Desktop" -Filter 'COMICS STUDIO.lnk' -ErrorAction SilentlyContinue
+          if (-not $menu) { throw "Start Menu shortcut missing" }
+          if (-not $desk) { throw "Desktop shortcut missing" }
+          $proc = Start-Process $app -PassThru
+          Start-Sleep -Seconds 20
+          if ($proc.HasExited) { throw "COMICS STUDIO exited right after start (code $($proc.ExitCode))" }
+          Write-Host "Running: $($proc.MainWindowTitle)"
+          Stop-Process -Id $proc.Id -Force
+          Start-Sleep -Seconds 2
+          Start-Process "$env:ProgramFiles\COMICS STUDIO\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path $app) { throw "uninstall left the app behind" }
+          Write-Host "Install, start menu + desktop shortcuts, launch and uninstall: OK"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: COMICS-STUDIO-Windows
+          path: dist/*
+
   release:
     name: Publish GitHub Release
     # Publishes as soon as the APK is built; the emulator test runs alongside
     # for information and does not block the download.
-    needs: [build]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [build, windows]
+    if: always() && needs.build.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       APK_NAME: COMICS-STUDIO.apk
@@ -212,6 +312,23 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: COMICS-STUDIO-apk
+
+      - name: Download Windows installer
+        id: win
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: COMICS-STUDIO-Windows
+          path: windows
+
+      - name: Prepare Windows files
+        run: |
+          ls -la windows || true
+          if [ -f "windows/COMICS STUDIO Setup.exe" ]; then
+            cp "windows/COMICS STUDIO Setup.exe" COMICS-STUDIO-Setup.exe
+            cp windows/COMICS-STUDIO-Windows-Portable.zip .
+            echo "WIN_FILES=COMICS-STUDIO-Setup.exe COMICS-STUDIO-Windows-Portable.zip" >> "$GITHUB_ENV"
+          fi
 
       - name: Signing info
         env:
@@ -225,8 +342,15 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: COMICS STUDIO build ${{ github.run_number }}
           make_latest: 'true'
-          files: ${{ env.APK_NAME }}
+          files: |
+            ${{ env.APK_NAME }}
+            COMICS-STUDIO-Setup.exe
+            COMICS-STUDIO-Windows-Portable.zip
+          fail_on_unmatched_files: false
           body: |
+            **Windows 10 / 11:** download **COMICS-STUDIO-Setup.exe** and run it (Start Menu + desktop shortcut, uninstall from Settings › Apps), or **COMICS-STUDIO-Windows-Portable.zip** to run without installing (unzip, open `comics_studio.exe`).
+            Always-latest installer: https://github.com/${{ github.repository }}/releases/latest/download/COMICS-STUDIO-Setup.exe
+
             **COMICS STUDIO** Android app — install on your phone:
 
             1. Download **COMICS-STUDIO.apk** below on your Android phone.

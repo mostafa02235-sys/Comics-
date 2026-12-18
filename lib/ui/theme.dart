@@ -507,3 +507,16 @@ class ToolTile extends StatelessWidget {
     );
   }
 }
+
+/// Keeps form-like screens at a readable width on desktop windows (centred,
+/// at most [maxWidth]); no effect on phones.
+class DesktopWidth extends StatelessWidget {
+  final Widget child;
+  final double maxWidth;
+  const DesktopWidth({super.key, required this.child, this.maxWidth = 920});
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: child),
+      );
+}

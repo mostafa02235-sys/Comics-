@@ -171,7 +171,7 @@ class ImportService {
     final sorted = [...files]..sort((a, b) => naturalCompare(a.path, b.path));
     for (final f in sorted) {
       try {
-        pages.addAll(await _importStaged(p, f, f.path.split('/').last, skipped, null));
+        pages.addAll(await _importStaged(p, f, fileNameOf(f.path), skipped, null));
       } catch (e) {
         skipped.add('${f.path} ($e)');
       }
@@ -213,7 +213,7 @@ class ImportService {
     try {
       await tmpDir.delete(recursive: true);
     } catch (_) {}
-    if (pages.isEmpty) skipped.add('${zip.path.split('/').last}: no images found');
+    if (pages.isEmpty) skipped.add('${fileNameOf(zip.path)}: no images found');
     return pages;
   }
 
@@ -304,7 +304,7 @@ class ImportService {
     int i = 0;
     for (final f in entries) {
       i++;
-      final name = f.path.split('/').last;
+      final name = fileNameOf(f.path);
       onProgress?.call(i, entries.length, name);
       try {
         final copy = File('${dir.path}/${DateTime.now().microsecondsSinceEpoch}_${name.replaceAll(RegExp(r'[^\w.\-]'), '_')}');
@@ -338,7 +338,7 @@ class ImportService {
       await staged.delete();
       if (names.isEmpty) skipped.add('$name: no images found');
       return [
-        for (final e in names) StagedPage(File(e.split('\u0000')[1]), '$name › ${e.split('\u0000').first.split('/').last}'),
+        for (final e in names) StagedPage(File(e.split('\u0000')[1]), '$name › ${fileNameOf(e.split('\u0000').first)}'),
       ];
     }
     if (ext == 'pdf') {
@@ -417,7 +417,7 @@ List<String> _extractZip(String zipPath, String outDir) {
   for (final f in archive) {
     if (!f.isFile) continue;
     final name = f.name;
-    final base = name.split('/').last;
+    final base = fileNameOf(name);
     if (name.startsWith('__MACOSX') || base.startsWith('.')) continue;
     if (!imageExtensions.contains(_ext(base))) continue;
     final target = '$outDir/${n++}_${base.replaceAll(RegExp(r'[^\w.\-]'), '_')}';

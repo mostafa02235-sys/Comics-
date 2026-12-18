@@ -132,7 +132,7 @@ class ExportService {
     try {
       final f = await buildExport(p, pages, o,
           baseName: baseName, workDir: dir, onProgress: onProgress);
-      final name = f.path.split('/').last;
+      final name = fileNameOf(f.path);
       final mime = name.endsWith('.pdf')
           ? 'application/pdf'
           : name.endsWith('.zip')
@@ -190,7 +190,7 @@ class ExportService {
       for (final path in paths) {
         final bytes = File(path).readAsBytesSync();
         // Images are already compressed: store them without deflate.
-        archive.add(ArchiveFile.noCompress(path.split('/').last, bytes.length, bytes));
+        archive.add(ArchiveFile.noCompress(fileNameOf(path), bytes.length, bytes));
       }
       File(out).writeAsBytesSync(ZipEncoder().encodeBytes(archive));
     });
@@ -225,6 +225,13 @@ class ExportService {
       uri = await FilePicker.saveFile(
           fileName: name, mimeType: mime, bytes: await f.readAsBytes());
     }
-    return uri?.toString();
+    if (uri == null) return null;
+    // Windows / desktop: show a normal path ("C:\\Users\\…\\page.png").
+    if (uri.scheme == 'file') {
+      try {
+        return uri.toFilePath();
+      } catch (_) {}
+    }
+    return uri.toString();
   }
 }

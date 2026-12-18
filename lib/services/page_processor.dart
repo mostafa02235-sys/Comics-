@@ -33,11 +33,11 @@ class PageProcessor {
   final TranslationMemory memory;
   late final ProjectMemoryStore projectMemories =
       ProjectMemoryStore((id) => '${store.projectDir(id).path}/memory.json');
-  MlKitOcrEngine? _ocr;
+  OcrEngine? _ocr;
 
   PageProcessor(this.store, this.settings, this.memory);
 
-  MlKitOcrEngine get ocr => _ocr ??= MlKitOcrEngine();
+  OcrEngine get ocr => _ocr ??= createOcrEngine();
 
   String originalPath(Project p, ComicPage page) => store.abs(p, page.originalFile);
 

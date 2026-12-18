@@ -4,6 +4,7 @@ analyzer:
   exclude:
     - build/**
     - android/**
+    - windows/**
   errors:
     # Flutter 3.47+ marks package:flutter/material.dart as deprecated in
     # favour of the separate material_ui package. The framework import is

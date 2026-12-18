@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../engine/cleaner.dart';
@@ -82,61 +83,166 @@ class _EditorScreenState extends State<EditorScreen> {
           EditorMode.cover => h * 0.34,
           _ => h * 0.30,
         };
+        // Desktop / tablet landscape: tools in a side column, page at full
+        // height. Phones: tools at the bottom.
+        final wide = mq.size.width >= 1000;
+        const sideW = 400.0;
+        final rtl = Directionality.of(context) == TextDirection.rtl;
+        final panelBox = AnimatedSwitcher(
+          duration: const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOutCubic,
+          transitionBuilder: (child, a) => FadeTransition(
+            opacity: a,
+            child: SlideTransition(
+              position: Tween(begin: wide ? const Offset(0.04, 0) : const Offset(0, 0.06), end: Offset.zero).animate(a),
+              child: child,
+            ),
+          ),
+          child: ConstrainedBox(
+            key: ValueKey('${c.mode}_${c.selectedId != null}'),
+            constraints: BoxConstraints(maxHeight: wide ? h - mq.padding.top - 190 : panelH),
+            child: _panel(context),
+          ),
+        );
         return PopScope(
           canPop: c.busy == null,
-          child: Scaffold(
-            backgroundColor: AppColors.background,
-            resizeToAvoidBottomInset: true,
-            body: Stack(
-              children: [
-                Positioned.fill(
-                  child: PageCanvas(
-                    key: ValueKey('canvas_${c.page.id}'),
-                    c: c,
-                    viewPadding: EdgeInsets.only(top: mq.padding.top + 70, bottom: panelH + 96, left: 12, right: 12),
-                  ),
-                ),
-                Positioned(
-                  top: mq.padding.top + 8,
-                  left: 10,
-                  right: 10,
-                  child: _TopBar(c: c),
-                ),
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: mq.padding.bottom + 10,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 240),
-                        switchInCurve: Curves.easeOutCubic,
-                        transitionBuilder: (child, a) => FadeTransition(
-                          opacity: a,
-                          child: SlideTransition(
-                            position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(a),
-                            child: child,
-                          ),
+          child: CallbackShortcuts(
+            bindings: _shortcuts(context),
+            child: Focus(
+              autofocus: true,
+              child: Scaffold(
+                backgroundColor: AppColors.background,
+                resizeToAvoidBottomInset: true,
+                body: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: PageCanvas(
+                        key: ValueKey('canvas_${c.page.id}'),
+                        c: c,
+                        viewPadding: wide
+                            ? EdgeInsets.only(
+                                top: mq.padding.top + 70,
+                                bottom: 16,
+                                left: rtl ? sideW + 24 : 16,
+                                right: rtl ? 16 : sideW + 24)
+                            : EdgeInsets.only(top: mq.padding.top + 70, bottom: panelH + 96, left: 12, right: 12),
+                      ),
+                    ),
+                    PositionedDirectional(
+                      top: mq.padding.top + 8,
+                      start: 10,
+                      end: wide ? sideW + 22 : 10,
+                      child: _TopBar(c: c),
+                    ),
+                    if (wide)
+                      PositionedDirectional(
+                        top: mq.padding.top + 8,
+                        end: 10,
+                        bottom: 10,
+                        width: sideW,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _Dock(c: c),
+                            const SizedBox(height: 10),
+                            Flexible(child: Align(alignment: Alignment.topCenter, child: panelBox)),
+                          ],
                         ),
-                        child: ConstrainedBox(
-                          key: ValueKey('${c.mode}_${c.selectedId != null}'),
-                          constraints: BoxConstraints(maxHeight: panelH),
-                          child: _panel(context),
+                      )
+                    else
+                      Positioned(
+                        left: 10,
+                        right: 10,
+                        bottom: mq.padding.bottom + 10,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [panelBox, const SizedBox(height: 8), _Dock(c: c)],
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      _Dock(c: c),
-                    ],
-                  ),
+                    if (c.busy != null) _BusyOverlay(c: c),
+                  ],
                 ),
-                if (c.busy != null) _BusyOverlay(c: c),
-              ],
+              ),
             ),
           ),
         );
       },
     );
+  }
+
+  /// Keyboard shortcuts (desktop): Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z undo-redo,
+  /// Ctrl+S save, Delete, Esc, Page Up / Down, Ctrl+P preview, Alt+1…8 tabs.
+  Map<ShortcutActivator, VoidCallback> _shortcuts(BuildContext context) {
+    bool idle() => c.busy == null;
+    final modes = [
+      EditorMode.detect,
+      EditorMode.translate,
+      EditorMode.clean,
+      EditorMode.letter,
+      EditorMode.cover,
+      EditorMode.ai,
+      EditorMode.export,
+      EditorMode.compare,
+    ];
+    const digits = [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+      LogicalKeyboardKey.digit6,
+      LogicalKeyboardKey.digit7,
+      LogicalKeyboardKey.digit8,
+    ];
+    return {
+      const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
+        if (idle() && c.canUndo) c.undo();
+      },
+      const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
+        if (idle() && c.canRedo) c.redo();
+      },
+      const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
+        if (idle() && c.canRedo) c.redo();
+      },
+      const SingleActivator(LogicalKeyboardKey.keyS, control: true): () async {
+        await c.processor.store.saveNow(c.project);
+        if (context.mounted) showMessage(context, context.tr('saved'));
+      },
+      const SingleActivator(LogicalKeyboardKey.keyP, control: true): c.togglePreview,
+      const SingleActivator(LogicalKeyboardKey.delete): () {
+        if (!idle()) return;
+        if (c.mode == EditorMode.cover && c.selectedCover != null) {
+          c.deleteSelectedCover();
+        } else if (c.selected != null && c.mode == EditorMode.detect) {
+          c.deleteSelected();
+        }
+      },
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        if (c.coverDraft != null) {
+          c.cancelCoverDraft();
+        } else if (c.selectedCoverId != null) {
+          c.selectedCoverId = null;
+          c.refresh();
+        } else if (c.preview) {
+          c.togglePreview();
+        } else {
+          c.select(null);
+        }
+      },
+      const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+        if (c.mode == EditorMode.cover) c.applyCoverDraft();
+      },
+      const SingleActivator(LogicalKeyboardKey.pageUp): () {
+        if (idle() && c.pageIndex > 0) c.goTo(c.pageIndex - 1);
+      },
+      const SingleActivator(LogicalKeyboardKey.pageDown): () {
+        if (idle() && c.pageIndex < c.chapter.pages.length - 1) c.goTo(c.pageIndex + 1);
+      },
+      for (int i = 0; i < modes.length; i++)
+        SingleActivator(digits[i], alt: true): () {
+          if (idle()) c.setMode(modes[i]);
+        },
+    };
   }
 
   Widget _panel(BuildContext context) {

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'platform_caps.dart';
+
 /// Which translation engine is active.
 enum TranslatorKind { onDevice, llm }
 
@@ -27,6 +29,7 @@ const llmPresets = <LlmPreset>[
       'google/gemini-2.5-flash'),
   LlmPreset('groq', 'Groq', 'https://api.groq.com/openai/v1',
       'llama-3.3-70b-versatile'),
+  LlmPreset('ollama', 'Ollama on this PC (offline)', 'http://localhost:11434/v1', 'qwen2.5:7b'),
   LlmPreset('custom', 'Custom / Ollama / LM Studio',
       'http://192.168.1.10:11434/v1', 'qwen2.5:7b'),
 ];
@@ -80,7 +83,9 @@ class AppSettings extends ChangeNotifier {
   static const _restoreKeyName = 'restore_api_key';
 
   String localeCode = 'ar'; // 'ar', 'en' or 'system'
-  TranslatorKind translator = TranslatorKind.onDevice;
+  /// Offline ML Kit translation exists only on Android / iOS; Windows uses
+  /// the AI translator (online service or a local model with Ollama).
+  TranslatorKind translator = PlatformCaps.hasOfflineTranslator ? TranslatorKind.onDevice : TranslatorKind.llm;
   String llmPreset = 'gemini';
   String llmBaseUrl = llmPresets.first.baseUrl;
   String llmModel = llmPresets.first.model;
@@ -150,6 +155,7 @@ class AppSettings extends ChangeNotifier {
     translator = TranslatorKind.values.firstWhere(
         (e) => e.name == j['translator'],
         orElse: () => TranslatorKind.onDevice);
+    if (!PlatformCaps.hasOfflineTranslator) translator = TranslatorKind.llm;
     llmPreset = j['preset'] as String? ?? llmPreset;
     llmBaseUrl = j['baseUrl'] as String? ?? llmBaseUrl;
     llmModel = j['model'] as String? ?? llmModel;
