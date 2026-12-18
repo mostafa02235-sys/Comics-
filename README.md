@@ -255,3 +255,29 @@ Select text, edit translation, **A− / A+**, **AUTO FIT** (re-measures the ball
 * **Select**: tap a cover to move it, resize it with its corners, change its opacity or delete it; *Remove all covers* brings the page back.
 * Covers are stored as vector data in the project (`page.covers`), drawn between the page image and the Arabic text, and rendered into exports by `applyCovers` (anti-aliased; same result as the editor, tested). The page image and the original are never modified; undo / redo covers every change.
 * General: undo, redo, **Preview** (finished page without boxes and handles), **Save** (⋮ menu).
+
+## Windows desktop (v8.0.0)
+
+COMICS STUDIO also runs as a native Windows 10/11 app. It is built from the **same Flutter code** as the Android app (Flutter's Windows target), so the two versions share every screen, the removal/restoration engine, the Arabic lettering, the covers, the projects and the export. Android is unchanged.
+
+**Download:** in the latest GitHub Release, `COMICS-STUDIO-Setup.exe` (installer) or `COMICS-STUDIO-Windows-Portable.zip` (no installation). Always-latest link: `https://github.com/mostafa02235-sys/Comics-/releases/latest/download/COMICS-STUDIO-Setup.exe`. Every CI run also uploads the `COMICS-STUDIO-Windows` artifact.
+
+**What differs on Windows (Android-only APIs replaced):**
+
+- Text recognition uses the OCR built into Windows (`Windows.Media.Ocr`, called from `windows/runner/ocr_channel.cpp`) in place of Google ML Kit. It needs the English OCR language. The installer adds it (the "English text recognition" task), or go to Settings → Time & Language → Language → English → Optional features.
+- Translation uses the AI translator. Choose an online service (Claude, Gemini, OpenAI…) with your own key, or **Ollama on this PC** (`http://localhost:11434/v1`, for example `ollama pull qwen2.5:7b`) to translate offline. ML Kit's on-device translator exists only on Android. Keys are stored only in the app's settings on your PC and are never put in the build.
+- Files are opened and saved with the standard Windows file dialogs. Projects live in your Documents folder.
+- Desktop layout: the editor tools sit in a side column on wide windows. Forms are width-limited. The window has a minimum size.
+
+**Keyboard shortcuts (editor):**
+
+- Ctrl+Z: undo. Ctrl+Y or Ctrl+Shift+Z: redo.
+- Ctrl+S: save. Ctrl+P: preview.
+- Delete: delete the selected cover or region. Esc: cancel or deselect.
+- Ctrl+Enter: apply the cover.
+- PageUp/PageDown: previous/next page.
+- Alt+1…8: switch tools.
+
+**Installer:** Inno Setup (`windows/installer/comics_studio.iss`). It creates the Desktop and Start Menu shortcuts, sets the app icon and includes an uninstaller (Settings → Apps). The Visual C++ runtime is bundled. CI checks a silent install, the shortcuts, a launch and an uninstall on every build.
+
+**Limitations:** the installer is not code-signed, so SmartScreen may show "Windows protected your PC" → More info → Run anyway. Windows OCR returns word boxes rather than letter boxes, so masks start from words and the engine refines them from the lettering colour. Drag-and-drop import is not supported yet; use the Import button.

@@ -11,6 +11,7 @@ extension Tr on BuildContext {
 const Map<String, String> _en = {
   'tagline': 'AI comic translation • English → Arabic',
   'settings': 'Settings',
+  'desktopTranslatorHint': 'On Windows, translation uses the AI translator: an online service (Claude, Gemini, OpenAI…) or a local model with Ollama ("Ollama on this PC") for offline use.',
   'myLibrary': 'My library',
   'newProject': 'New project',
   'projectName': 'Project name',
@@ -562,6 +563,7 @@ const Map<String, String> _en = {
 const Map<String, String> _ar = {
   'tagline': 'ترجمة القصص المصورة بالذكاء الاصطناعي • إنجليزي ← عربي',
   'settings': 'الإعدادات',
+  'desktopTranslatorHint': 'على ويندوز تتم الترجمة عبر مترجم الذكاء الاصطناعي: خدمة أونلاين (Claude أو Gemini أو OpenAI…) أو نموذج محلي عبر Ollama («Ollama on this PC») للعمل بدون إنترنت.',
   'myLibrary': 'مكتبتي',
   'newProject': 'مشروع جديد',
   'projectName': 'اسم المشروع',
