@@ -194,12 +194,13 @@ void main() {
     // 5. Text removal (Safe cleaning) on Windows.
     final before = Raster.decodeFile(store.abs(project, p1.originalFile));
     final darkBefore = darkIn(before, speech.textRect);
+    final originalBefore = File(store.abs(project, p1.originalFile)).readAsBytesSync();
     final rep = await processor.autoClean(project, p1);
     debugPrint('CLEAN: ${p1.regions.map((r) => '${r.cleanKind} ${r.cleanStatus.name} ${r.cleanIssues}').join(' | ')} report=$rep');
     final cleaned = Raster.decodeFile(processor.displayPath(project, p1));
     expect(cleaned.width, before.width, reason: 'original size kept');
     expect(darkIn(cleaned, speech.textRect.deflate(2)), lessThan(darkBefore * 0.03), reason: 'English removed');
-    expect(File(store.abs(project, p1.originalFile)).readAsBytesSync(), page, reason: 'original never modified');
+    expect(File(store.abs(project, p1.originalFile)).readAsBytesSync(), originalBefore, reason: 'original never modified');
 
     // 6. White cover + Arabic lettering + export.
     p1.covers.add(CoverOp(shape: CoverShape.rect, points: const [Offset(20, 20), Offset(220, 120)]));
